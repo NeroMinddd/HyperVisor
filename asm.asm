@@ -1,0 +1,72 @@
+.code 
+
+PUBLIC CaptureContext
+PUBLIC RestoreContext
+
+CaptureContext PROC
+    mov [rcx + 00h], rax
+    mov [rcx + 08h], rcx
+    mov [rcx + 10h], rdx
+    mov [rcx + 18h], rbx
+    mov [rcx + 28h], rbp
+    mov [rcx + 30h], rsi
+    mov [rcx + 38h], rdi
+    mov [rcx + 40h], r8
+    mov [rcx + 48h], r9
+    mov [rcx + 50h], r10
+    mov [rcx + 58h], r11
+    mov [rcx + 60h], r12
+    mov [rcx + 68h], r13
+    mov [rcx + 70h], r14
+    mov [rcx + 78h], r15
+
+    mov rax, [rsp]
+    mov [rcx + 80h], rax
+
+    lea rax, [rsp + 8]
+    mov [rcx + 20h], rax
+
+    xor rax, rax
+    ret
+CaptureContext ENDP
+
+RestoreContext PROC
+    mov rdx, [rcx + 10h]
+    mov rbx, [rcx + 18h]
+    mov rbp, [rcx + 28h]
+    mov rsi, [rcx + 30h]
+    mov rdi, [rcx + 38h]
+    mov r8,  [rcx + 40h]
+    mov r9,  [rcx + 48h]
+    mov r10, [rcx + 50h]
+    mov r11, [rcx + 58h]
+    mov r12, [rcx + 60h]
+    mov r13, [rcx + 68h]
+    mov r14, [rcx + 70h]
+    mov r15, [rcx + 78h]
+
+    mov rsp, [rcx+20h]
+
+    mov rax, [rsp+80h]
+    push rax
+
+    mov rax, [rcx + 00h]
+    mov rcx, [rcx + 08h]
+
+    ret;
+RestoreContext ENDP
+
+END
+
+aptureSegmentsASM:
+    mov [rcx + 0],  cs
+    mov [rcx + 2],  ss
+    mov [rcx + 4],  ds
+    mov [rcx + 6],  es
+    mov [rcx + 8],  fs
+    mov [rcx + 10], gs
+    str [rcx+12], 
+    sldt [rcx+14]
+    sgdt [rcx+16]
+    sidt [rcx+26]
+    ret

@@ -1,6 +1,7 @@
 #include <ntddk.h>
 #include <stdbool.h>
 #include <intrin.h>
+#include <vmcs.h>
 
 #define  IA32_FEATURE_CONTROL_MSR 0x3A
 #define  IA32_FEATURE_CONTROL_LOCK_BIT (1 << 0)
@@ -12,12 +13,6 @@
 
 #define PAGE_SIZE 4096
 
-typedef struct _VCPU_data {
-    PVOID VmxonVa;
-    PHYSICAL_ADDRESS VmxonPa;
-    PVOID VmcsVa;
-    PHYSICAL_ADDRESS VmcsPa;
-} Vcpu, *PVCPU_DATA;
 
 PVCPU_DATA VcpuDataArray = NULL;
 int proccessorCount = 0;
@@ -65,11 +60,26 @@ bool IA32_FEATURE_CONTROL(){
 }
 
 NTSTATUS AllocateMemory(PVCPU_DATA Vcpu){
+
+    Vcpu->HostStackTop = 
+    ExAllocatePool2(
+    POOL_FLAG_NON_PAGED,
+    HOST_STACK_SIZE,
+    MY_POOL_TAG);
+    if(!Vcpu->HostStackTop){
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    ULONG64 Vcpu->HostStackTop = 
+    (PVOID)
+    (((ULONG_PTR)
+    Vcpu->HostStackTop + HOST_STACK_SIZE) & ~0xFULL);
+
     PVOID vmxonVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, 0, -1, 0, MmCached);
 
     PVOID vmcsVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, 0, -1, 0, MmCached);
 
-    if(!vmxonVA || !vmcsVA){
+    if(!vmxonVa || !vmcsVa){
         if(vmxonVa) MmFreeContiguousMemorySpecifyCache(vmxonVa, PAGE_SIZE, MmCached);
         
         if(vmcsVa) MmFreeContiguousMemorySpecifyCache(vmcsVa, PAGE_SIZE, MmCached);
@@ -116,8 +126,7 @@ NTSTATUS sincForEveryCore(void) {
     proccessorCount = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
 
     VcpuDataArray = (PVCPU_DATA)ExAllocatePool2(
-        POOL_FLAG_NON_PAGED 
-         POOL_FLAG_ZERO_ALLOCATION,
+        POOL_FLAG_NON_PAGED | POOL_FLAG_ZERO_ALLOCATION,
         (SIZE_T)proccessorCount * sizeof(Vcpu),
         'VCPU'
     );
@@ -137,8 +146,10 @@ NTSTATUS sincForEveryCore(void) {
 
         ULONG IA32 = IA32_FEATURE_CONTROL();
 
-        if(!NT_STATUS(status) || !NT_STATUS(CheckCtrl) || !CpuID || !IA32){
-            for(int k = 0; k < proccessorCount; k++){
+        if(!InitVmcs(Vcpu->VmcsPa,))
+
+        if(!NT_SUCCESS(status) || !NT_SUCCESS(CheckCtrl) || !CpuID || !IA32){
+            for(int k = 0; k <= i; k++){
                 free_memory(&VcpuDataArray[k]);
             }
             ExFreePoolWithTag(VcpuDataArray, 'VCPU');
@@ -164,12 +175,14 @@ void DriverUnload(PDRIVER_OBJECT DriverObject){
             free_memory(&VcpuDataArray[i]);
         }
         ExFreePoolWithTag(VcpuDataArray, 'VCPU');
+        VcpuDataArray = NULL;
         proccessorCount = 0;
     }
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
+    UNREFERENCED_PARAMETER(DriverObject);
     UNREFERENCED_PARAMETER(RegistryPath);
 
 
