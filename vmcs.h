@@ -25,6 +25,15 @@
 #define VMCS_GUEST_RSP   (0x681CULL)
 #define VMCS_GUEST_RIP   (0x681EULL)
 
+#define VMCS_GUEST_ES_SELECTOR          0x00000800
+#define VMCS_GUEST_CS_SELECTOR          0x00000802
+#define VMCS_GUEST_SS_SELECTOR          0x00000804
+#define VMCS_GUEST_DS_SELECTOR          0x00000806
+#define VMCS_GUEST_FS_SELECTOR          0x00000808
+#define VMCS_GUEST_GS_SELECTOR          0x0000080A
+#define VMCS_GUEST_LDTR_SELECTOR        0x0000080C
+#define VMCS_GUEST_TR_SELECTOR          0x0000080E
+
 typedef struct _VCPU_data {a
     PVOID VmxonVa;
     PHYSICAL_ADDRESS VmxonPa;
@@ -65,10 +74,21 @@ typedef struct __attribute__((aligned(16))) _CPU_CONTEXT {
 void CaptureContext(PCPU_CONTEXT ContextRecord);
 void RestoreContext(PCPU_CONTEXT ContextRecord);
 
+#pragma pack(push, 1)
 typedef struct __SEGMENT_STATE {
     ULONG64 selector;
     ULONG64 limit;
     ULONG64 accessRight;
-    ULONG64 base;
-}PSEGMENT_STATE, SgmntSt;
+    ULONG_PTR base;
+}SgmntSt, *PSEGMENT_STATE;
 #pragma pack(pop)
+
+#pragma pack(push, 1)
+typedef struct _GDTR {
+    USHORT Limit;
+    ULONG_PTR Base;
+} GDTR, *PGDTR;
+#pragma pack(pop)
+
+extern void CaptureSegmentsASM(PCAPTURED_SEGMENTS Segments);
+extern void GetGdtr(PGDTR Gdtr);

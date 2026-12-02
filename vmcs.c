@@ -7,20 +7,20 @@
 NTSTATUS InitVmcs(PVCPU_DATA Vcpu) {
     ULONG64 vmxBasic = __readmsr(IA32_VMX_BASIC);
 
-    UINT32 revID = (UINT32)(vmxBasic & 0x7FFFFFFFULL);
+    UINT32 revID = (UINT32)(vmxBasic & 0x7fULL);
     *(UINT32*)Vcpu->VmcsVa = revID;
 
     unsigned char status = __vmx_vmclear(&Vcpu->VmcsPa.QuadPart);
 
     if(status != 0){
-        return STATUS_UNSUCCESSFUL;
+        return STATUS_UNSUCCESSfUL;
     }
 
 
     status = __vmx_vmptrld(&Vcpu->VmcsPa.QuadPart);
 
     if(status != 0){
-        return STATUS_UNSUCCESSFUL;
+        return STATUS_UNSUCCESSfUL;
     }
 
     return STATUS_SUCCESS;
@@ -42,14 +42,14 @@ NTSTATUS writeCtrlRg(VOID) {
     ULONG_PTR cr3 = __readcr3();
     ULONG_PTR cr4 = __readcr4();
 
-    ULONG_PTR cr0getRG = getRG(cr0, IA32_VMX_CR0_FIXED0, IA32_VMX_CR0_FIXED1);
-    ULONG_PTR cr4getRG = getRG(cr4, IA32_VMX_CR4_FIXED0, IA32_VMX_CR4_FIXED1);
+    ULONG_PTR cr0getRG = getRG(cr0, IA32_VMX_CR0_fIXED0, IA32_VMX_CR0_fIXED1);
+    ULONG_PTR cr4getRG = getRG(cr4, IA32_VMX_CR4_fIXED0, IA32_VMX_CR4_fIXED1);
 
-    if(__vmx_vmwrite(GUESTCR0, cr0getRG) != 0) return STATUS_UNSUCCESSFUL;
+    if(__vmx_vmwrite(GUESTCR0, cr0getRG) != 0) return STATUS_UNSUCCESSfUL;
     
-    if(__vmx_vmwrite(GUESTCR4, cr4getRG) != 0) return STATUS_UNSUCCESSFUL;
+    if(__vmx_vmwrite(GUESTCR4, cr4getRG) != 0) return STATUS_UNSUCCESSfUL;
 
-    if(__vmx_vmwrite(GUESTCR3, cr3) != 0) return STATUS_UNSUCCESSFUL;
+    if(__vmx_vmwrite(GUESTCR3, cr3) != 0) return STATUS_UNSUCCESSfUL;
 
     return STATUS_SUCCESS;
 }
@@ -57,28 +57,91 @@ NTSTATUS writeCtrlRg(VOID) {
 NTSTATUS writeDR7(void){
     ULONG_PTR dr7 = __readdr7(7);
 
-    dr7 &= 0x00000000FFFFFFFFULL;
+    dr7 &= 0x00000000fULL;
 
     __vmx_vmwrite(VMCS_GUEST_DR7, dr7);
 
     return STATUS_SUCCESS;
 }  
 
-NTSTATUS writeGuestStateArea(CPU_CONTEXT context){
+NTSTATUS writeGuestStateArea(PCPU_CONTEXT context){
     ULONG_PTR flags = __readeflags();
     ULONG_PTR rsp = &context->Rsp;
     ULONG_PTR rip = &context->Rip;
 
-    if(__vmx_vmwrite(VMCS_GUEST_RIP, rip) != 0) return STATUS_UNSUCCESSFUL;
-    if(__vmx_vmwrite(VMCS_GUEST_RSP, rsp) != 0) return STATUS_UNSUCCESSFUL;
-    if(__vmx_vmwrite(VMCS_GUEST_RGLAGS, flags) != 0) return STATUS_UNSUCCESSFUL;
+    if(__vmx_vmwrite(VMCS_GUEST_RIP, rip) != 0) return STATUS_UNSUCCESSfUL;
+    if(__vmx_vmwrite(VMCS_GUEST_RSP, rsp) != 0) return STATUS_UNSUCCESSfUL;
+    if(__vmx_vmwrite(VMCS_GUEST_RGLAGS, flags) != 0) return STATUS_UNSUCCESSfUL;
 
     return STATUS_SUCCESS;
 
 }
 
-NTSTATUS segmentState(PSEGMENT_STATE sgSt){
+NTSTATUS fillSegmentData(
+    ULONG64 gdtBase,
+    USHORT  selector,
+    ULONG   vmcsSelectorfield,
+    ULONG   vmcsBasefield,
+    ULONG   vmcsLimitfield,
+    ULONG   vmcsArfield
+) {
+    __vmx_vmwrite(vmcsSelectorfield, selector);
+
+    if(selector == 0){
+        __vmx_vmwrite(vmcsBasefield, 0);
+        __vmx_vmwrite(vmcsLimitfield, 0);
+        __vmx_vmwrite(vmcsArfield, 0x10000);
+        return STATUS_SUCCESS;
+    }
+    ULONG64 ofset = selector & 0xf8;
+    ULONG64 descAddr = gdtBase + ofset;
+    
+    ULONG desc = *(PULONG64) descAddr;
+
+    ULONG base = ((desc >> 16) & 0xf) |
+                    (((desc >> 56) & 0xf) << 24);
+
+   if (((desc >> 44) & 1) == 0) {
+    ULONG64 descHigh = *(PULONG64)(descAddr + 8); 
+    base |= (descHigh << 32);
+
+    ULONG_PTR limit = (desc  & 0xf) |
+                        (((decs >> 48) & 0xf) << 16);
+
+    if((desc >> 55) & 1){
+        limit = (limit << 12) | 0xf;
+    }
+
+    ULONG AccessRight = (ULONG)((desc >> 40) & 0xf0f);
+
+    __vmx_vmwrite(vmcsBasefield, base);
+    __vmx_vmwrite(vmcsLimitfield, limit);
+    __vmx_vmwrite(vmcsArfield, accessRights);
+
+}
+
+NTSTATUS segmentState(PSEGMENT_STATE sgSt, PGDTR gdt){
     __SEGMENT_STATE(cs, ss, ds, es, fs, gs, LDTR, TR);
 
-    
+    fillSegmentData(gdtBase, es,   VMCS_GUEST_ES_SELECTOR,   VMCS_GUEST_ES_BASE,   VMCS_GUEST_ES_LIMIT,   VMCS_GUEST_ES_AR_BYTES);
+    fillSegmentData(gdtBase, cs,   VMCS_GUEST_CS_SELECTOR,   VMCS_GUEST_CS_BASE,   VMCS_GUEST_CS_LIMIT,   VMCS_GUEST_CS_AR_BYTES);
+    fillSegmentData(gdtBase, ss,   VMCS_GUEST_SS_SELECTOR,   VMCS_GUEST_SS_BASE,   VMCS_GUEST_SS_LIMIT,   VMCS_GUEST_SS_AR_BYTES);
+    fillSegmentData(gdtBase, ds,   VMCS_GUEST_DS_SELECTOR,   VMCS_GUEST_DS_BASE,   VMCS_GUEST_DS_LIMIT,   VMCS_GUEST_DS_AR_BYTES);
+    fillSegmentData(gdtBase, fs,   VMCS_GUEST_fS_SELECTOR,   VMCS_GUEST_fS_BASE,   VMCS_GUEST_fS_LIMIT,   VMCS_GUEST_fS_AR_BYTES);
+    fillSegmentData(gdtBase, gs,   VMCS_GUEST_GS_SELECTOR,   VMCS_GUEST_GS_BASE,   VMCS_GUEST_GS_LIMIT,   VMCS_GUEST_GS_AR_BYTES);
+    fillSegmentData(gdtBase, ldtr, VMCS_GUEST_LDTR_SELECTOR, VMCS_GUEST_LDTR_BASE, VMCS_GUEST_LDTR_LIMIT, VMCS_GUEST_LDTR_AR_BYTES);
+    fillSegmentData(gdtBase, tr,   VMCS_GUEST_TR_SELECTOR,   VMCS_GUEST_TR_BASE,   VMCS_GUEST_TR_LIMIT,   VMCS_GUEST_TR_AR_BYTES);
+
+    __vmx_vmwrite(GUEST_fS_BASE, __readmsr(0xC0000100));
+    __vmx_vmwrite(GUEST_GS_BASE, __readmsr(0xC0000101));
+
+    DESCRIPTOR_TABLE_REGISTER idtr = {0};
+    GetIdtr(&idtr);
+
+    __vmx_vmwrite(GUEST_GDTR_BASE,  gdtr.Base);
+    __vmx_vmwrite(GUEST_GDTR_LIMIT, gdtr.Limit);
+    __vmx_vmwrite(GUEST_IDTR_BASE,  idtr.Base);
+    __vmx_vmwrite(GUEST_IDTR_LIMIT, idtr.Limit);
+}
+return STATUS_SUCCESS;
 }

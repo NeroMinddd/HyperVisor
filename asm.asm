@@ -1,4 +1,11 @@
-.code 
+section .bss
+    gdtr resb 10 
+
+section .text
+    global get_gdt_ base
+
+
+.code
 
 PUBLIC CaptureContext
 PUBLIC RestoreContext
@@ -58,15 +65,27 @@ RestoreContext ENDP
 
 END
 
-aptureSegmentsASM:
+CaptureSegmentsASM:
     mov [rcx + 0],  cs
     mov [rcx + 2],  ss
     mov [rcx + 4],  ds
     mov [rcx + 6],  es
     mov [rcx + 8],  fs
     mov [rcx + 10], gs
-    str [rcx+12], 
+    str [rcx+12]
     sldt [rcx+14]
     sgdt [rcx+16]
     sidt [rcx+26]
     ret
+
+GetGdtr PROC
+    sgdt fword ptr [rcx]
+    ret
+GetGdtr ENDP
+
+END
+
+GetIdtr PROC
+    sidt fword ptr [rcx]
+    ret
+GetIdtr ENDP
