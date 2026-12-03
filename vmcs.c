@@ -26,15 +26,14 @@ NTSTATUS InitVmcs(PVCPU_DATA Vcpu) {
     return STATUS_SUCCESS;
 }
 
-static ULONG_PTR getRG(ULONG_PTR value, UINT64 fixed0, UINT64 fixed1){
-    ULONG64 fixed0 = (ULONG_PTR) __readmsr(fixed0);
-    ULONG64 fixed1 = (ULONG_PTR) __readmsr(fixed1);
+static ULONG_PTR getRG(ULONG_PTR val, UINT64 fixed0, UINT64 fixed1) {
+    ULONG_PTR fixed0 = (ULONG_PTR)__readmsr(fixed0);
+    ULONG_PTR fixed1 = (ULONG_PTR)__readmsr(fixed1);
 
-    value |= fixed0;
+    val |= fixed0;
+    val &= fixed1;
 
-    value &= fixed1;
-
-    return value;
+    return val;
 }
 
 NTSTATUS writeCtrlRg(VOID) {
@@ -55,7 +54,7 @@ NTSTATUS writeCtrlRg(VOID) {
 }
 
 NTSTATUS writeDR7(void){
-    ULONG_PTR dr7 = __readdr7(7);
+    ULONG_PTR dr7 = __readdr(7);
 
     dr7 &= 0x00000000fULL;
 
@@ -66,8 +65,8 @@ NTSTATUS writeDR7(void){
 
 NTSTATUS writeGuestStateArea(PCPU_CONTEXT context){
     ULONG_PTR flags = __readeflags();
-    ULONG_PTR rsp = &context->Rsp;
-    ULONG_PTR rip = &context->Rip;
+    ULONG_PTR rsp = context->Rsp;
+    ULONG_PTR rip = context->Rip;
 
     if(__vmx_vmwrite(VMCS_GUEST_RIP, rip) != 0) return STATUS_UNSUCCESSfUL;
     if(__vmx_vmwrite(VMCS_GUEST_RSP, rsp) != 0) return STATUS_UNSUCCESSfUL;
@@ -93,26 +92,26 @@ NTSTATUS fillSegmentData(
         __vmx_vmwrite(vmcsArfield, 0x10000);
         return STATUS_SUCCESS;
     }
-    ULONG64 ofset = selector & 0xf8;
-    ULONG64 descAddr = gdtBase + ofset;
-    
-    ULONG desc = *(PULONG64) descAddr;
+    ULONG64 offset = selector & 0xf8;
+    ULONG64 descAddr = gdtBase + offset;
+    ULONG64 desc = *(PULONG64*) descAddr;
 
     ULONG base = ((desc >> 16) & 0xf) |
                     (((desc >> 56) & 0xf) << 24);
 
-   if (((desc >> 44) & 1) == 0) {
-    ULONG64 descHigh = *(PULONG64)(descAddr + 8); 
-    base |= (descHigh << 32);
-
-    ULONG_PTR limit = (desc  & 0xf) |
-                        (((decs >> 48) & 0xf) << 16);
-
-    if((desc >> 55) & 1){
-        limit = (limit << 12) | 0xf;
+   if (((desc >> 44) & 1ULL) == 0) {
+        ULONG32 descHigh = *(ULONG32*)(descAddr + 8);
+        base |= ((ULONG64)descHigh << 32);
     }
 
-    ULONG AccessRight = (ULONG)((desc >> 40) & 0xf0f);
+    ULONG64 limit = (desc & 0xFFFFULL) |
+                    (((desc >> 48) & 0xFULL) << 16);
+
+    if ((desc >> 55) & 1ULL) {
+        limit = (limit << 12) | 0xFFFULL;
+    }
+
+    ULONG accessRights = (ULONG)((desc >> 40) & 0xF0FFULL);
 
     __vmx_vmwrite(vmcsBasefield, base);
     __vmx_vmwrite(vmcsLimitfield, limit);
@@ -120,8 +119,9 @@ NTSTATUS fillSegmentData(
 
 }
 
+
 NTSTATUS segmentState(PSEGMENT_STATE sgSt, PGDTR gdt){
-    __SEGMENT_STATE(cs, ss, ds, es, fs, gs, LDTR, TR);
+    CAPTURED_SEGMENTS(cs, ss, ds, es, fs, gs, LDTR, TR);
 
     fillSegmentData(gdtBase, es,   VMCS_GUEST_ES_SELECTOR,   VMCS_GUEST_ES_BASE,   VMCS_GUEST_ES_LIMIT,   VMCS_GUEST_ES_AR_BYTES);
     fillSegmentData(gdtBase, cs,   VMCS_GUEST_CS_SELECTOR,   VMCS_GUEST_CS_BASE,   VMCS_GUEST_CS_LIMIT,   VMCS_GUEST_CS_AR_BYTES);
@@ -142,6 +142,31 @@ NTSTATUS segmentState(PSEGMENT_STATE sgSt, PGDTR gdt){
     __vmx_vmwrite(GUEST_GDTR_LIMIT, gdtr.Limit);
     __vmx_vmwrite(GUEST_IDTR_BASE,  idtr.Base);
     __vmx_vmwrite(GUEST_IDTR_LIMIT, idtr.Limit);
+
+    __vmx_vmwrite(0x00004826, 0);
+    __vmx_vmwrite(0x00004824, 0);
+    __vmx_vmwrite(0x00006822, 0);
+
+    return STATUS_SUCCESS;
 }
-return STATUS_SUCCESS;
+
+NTSTATUS hostStateArea(PCAPTURED_SEGMENTS sgSt, PVCPU_DATA Vcpu){
+
+    ULONG_PTR cr0 = __readcr0();
+    ULONG_PTR cr3 = __readcr3();
+    ULONG_PTR cr4 = __readcr4();
+
+    ULONG_PTR cr0getRG = getRG(cr0, IA32_VMX_CR0_fIXED0, IA32_VMX_CR0_fIXED1);
+    ULONG_PTR cr4getRG = getRG(cr4, IA32_VMX_CR4_fIXED0, IA32_VMX_CR4_fIXED1);
+
+    if(__vmx_vmwrite(VMCS_HOST_CR0, cr0getRG) != 0) return STATUS_UNSUCCESSfUL;
+    
+    if(__vmx_vmwrite(VMCS_HOST_CR3, cr4getRG) != 0) return STATUS_UNSUCCESSfUL;
+
+    if(__vmx_vmwrite(VMCS_HOST_CR4, cr3) != 0) return STATUS_UNSUCCESSfUL;
+
+    CAPTURED_SEGMENTS(cs, ss, ds, es, fs, gs, LDTR, TR);
+
+    
+
 }

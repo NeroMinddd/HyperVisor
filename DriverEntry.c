@@ -61,19 +61,19 @@ bool IA32_FEATURE_CONTROL(){
 
 NTSTATUS AllocateMemory(PVCPU_DATA Vcpu){
 
-    Vcpu->HostStackTop = 
+    Vcpu->HostStackBase = 
     ExAllocatePool2(
     POOL_FLAG_NON_PAGED,
     HOST_STACK_SIZE,
     MY_POOL_TAG);
-    if(!Vcpu->HostStackTop){
+    if(!Vcpu->HostStackBase){
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    ULONG64 Vcpu->HostStackTop = 
+    ULONG_PTR Vcpu->HostRsp = 
     (PVOID)
     (((ULONG_PTR)
-    Vcpu->HostStackTop + HOST_STACK_SIZE) & ~0xFULL);
+    Vcpu->HostStackBase + HOST_STACK_SIZE - 0x40) & ~0xFULL);
 
     PVOID vmxonVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, 0, -1, 0, MmCached);
 
@@ -114,6 +114,11 @@ void free_memory(PVCPU_DATA Vcpu){
         Vcpu->VmxonVa = NULL;
     }
 
+    if(InitVmcs(Vcpu->Vmcs.QuadPart, Vcpu->HostRsp, Vcpu->GuestRsp, Vcpu->GuestRip)){
+        ExFreePoolWithTag(Vcpu->HostStackBase, MY_POOL_TAG);
+        return STATUS_UNSUCCESSFUL;
+    }
+    
     if(Vcpu->VmcsVa){
         MmFreeContiguousMemorySpecifyCache(Vcpu->VmcsVa, PAGE_SIZE, MmCached);
         Vcpu->VmcsPa.QuadPart = 0LL;

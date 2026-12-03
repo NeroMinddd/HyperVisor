@@ -1,14 +1,10 @@
-section .bss
-    gdtr resb 10 
-
-section .text
-    global get_gdt_ base
-
-
-.code
-
 PUBLIC CaptureContext
 PUBLIC RestoreContext
+PUBLIC CaptureSegmentsASM
+PUBLIC GetGdtr
+PUBLIC GetIdtr
+
+.code
 
 CaptureContext PROC
     mov [rcx + 00h], rax
@@ -52,40 +48,39 @@ RestoreContext PROC
     mov r14, [rcx + 70h]
     mov r15, [rcx + 78h]
 
-    mov rsp, [rcx+20h]
+    mov rsp, [rcx + 20h]
 
-    mov rax, [rsp+80h]
+    mov rax, [rsp + 80h]
     push rax
 
     mov rax, [rcx + 00h]
     mov rcx, [rcx + 08h]
 
-    ret;
+    ret
 RestoreContext ENDP
 
-END
-
-CaptureSegmentsASM:
+CaptureSegmentsASM PROC
     mov [rcx + 0],  cs
     mov [rcx + 2],  ss
     mov [rcx + 4],  ds
     mov [rcx + 6],  es
     mov [rcx + 8],  fs
     mov [rcx + 10], gs
-    str [rcx+12]
-    sldt [rcx+14]
-    sgdt [rcx+16]
-    sidt [rcx+26]
+    str word ptr [rcx + 12]
+    sldt word ptr [rcx + 14]
+    sgdt fword ptr [rcx + 16]
+    sidt fword ptr [rcx + 26]
     ret
+CaptureSegmentsASM ENDP
 
 GetGdtr PROC
     sgdt fword ptr [rcx]
     ret
 GetGdtr ENDP
 
-END
-
 GetIdtr PROC
     sidt fword ptr [rcx]
     ret
 GetIdtr ENDP
+
+END

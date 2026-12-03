@@ -1,8 +1,6 @@
 #pragma once
 #include <ntddk.h>
 #include <stdint.h>
-#pragma pack(push, 1)
-
 
 #define IA32_FEATURE_CONTROL            (0x3AULL)
 #define IA32_VMX_BASIC                  (0x480ULL)
@@ -20,10 +18,11 @@
 #define IA32_VMX_TRUE_PROCBASED_CTLS    (0x48EULL)
 #define IA32_VMX_TRUE_EXIT_CTLS         (0x48FULL)
 #define IA32_VMX_TRUE_ENTRY_CTLS        (0x490ULL)
-#define VMCS_GUEST_DR7 0x0000681A
-#define VMCS_GUEST_RGLAGS 0x6820ULL
-#define VMCS_GUEST_RSP   (0x681CULL)
-#define VMCS_GUEST_RIP   (0x681EULL)
+
+#define VMCS_GUEST_DR7                  0x0000681A
+#define VMCS_GUEST_RSP                  (0x681CULL)
+#define VMCS_GUEST_RIP                  (0x681EULL)
+#define VMCS_GUEST_RFLAGS               0x6820ULL
 
 #define VMCS_GUEST_ES_SELECTOR          0x00000800
 #define VMCS_GUEST_CS_SELECTOR          0x00000802
@@ -33,25 +32,49 @@
 #define VMCS_GUEST_GS_SELECTOR          0x0000080A
 #define VMCS_GUEST_LDTR_SELECTOR        0x0000080C
 #define VMCS_GUEST_TR_SELECTOR          0x0000080E
+#define VMCS_HOST_CR0                   0x00006C00ULL
+#define VMCS_HOST_CR3                   0x00006C02ULL
+#define VMCS_HOST_CR4                   0x00006C04ULL
+#define VMCS_HOST_ES_SELECTOR           0x00000C00ULL
+#define VMCS_HOST_CS_SELECTOR           0x00000C02ULL
+#define VMCS_HOST_SS_SELECTOR           0x00000C04ULL
+#define VMCS_HOST_DS_SELECTOR           0x00000C06ULL
+#define VMCS_HOST_FS_SELECTOR           0x00000C08ULL
+#define VMCS_HOST_GS_SELECTOR           0x00000C0AULL
+#define VMCS_HOST_TR_SELECTOR           0x00000C0CULL
+#define VMCS_HOST_FS_BASE               0x00006C06ULL
+#define VMCS_HOST_GS_BASE               0x00006C08ULL
+#define VMCS_HOST_TR_BASE               0x00006C0AULL
+#define VMCS_HOST_GDTR_BASE             0x00006C0CULL
+#define VMCS_HOST_IDTR_BASE             0x00006C0EULL
+#define VMCS_HOST_IA32_SYSENTER_ESP     0x00006C10ULL
+#define VMCS_HOST_IA32_SYSENTER_EIP     0x00006C12ULL
+#define VMCS_HOST_IA32_PERF_GLOBAL_CTRL 0x00002C06ULL
+#define VMCS_HOST_IA32_PAT              0x00002C00ULL
+#define VMCS_HOST_IA32_EFER             0x00002C02ULL
+#define VMCS_HOST_RSP                   0x00006C14ULL
+#define VMCS_HOST_RIP                   0x00006C16ULL
 
-typedef struct _VCPU_data {a
+typedef struct _VCPU_DATA {
     PVOID VmxonVa;
     PHYSICAL_ADDRESS VmxonPa;
     PVOID VmcsVa;
     PHYSICAL_ADDRESS VmcsPa;
-    PVOID HostStackTop;
+    PVOID HostRsp;
+    PVOID HostStackBase;
     PVOID GuestRip;
     PVOID GuestRsp;
-} Vcpu, *PVCPU_DATA;
+} VCPU_DATA, *PVCPU_DATA;
 
 BOOLEAN InitVmcs(
     ULONG64 VmcsPhysicalAddress,
-    PVOID HostStackTop,
+    PVOID HostRsp,
+    PVOID HostRip,
     PVOID GuestRip,
     PVOID GuestRsp
 );
 
-typedef struct __attribute__((aligned(16))) _CPU_CONTEXT {
+__declspec(align(16)) typedef struct _CPU_CONTEXT {
     ULONG_PTR Rax;
     ULONG_PTR Rcx;
     ULONG_PTR Rdx;
@@ -71,24 +94,35 @@ typedef struct __attribute__((aligned(16))) _CPU_CONTEXT {
     ULONG_PTR Rip;
 } CPU_CONTEXT, *PCPU_CONTEXT;
 
-void CaptureContext(PCPU_CONTEXT ContextRecord);
-void RestoreContext(PCPU_CONTEXT ContextRecord);
-
 #pragma pack(push, 1)
-typedef struct __SEGMENT_STATE {
+typedef struct _SEGMENT_STATE {
     ULONG64 selector;
     ULONG64 limit;
     ULONG64 accessRight;
     ULONG_PTR base;
-}SgmntSt, *PSEGMENT_STATE;
-#pragma pack(pop)
+} SEGMENT_STATE, *PSEGMENT_STATE;
 
-#pragma pack(push, 1)
 typedef struct _GDTR {
     USHORT Limit;
     ULONG_PTR Base;
 } GDTR, *PGDTR;
+
+typedef struct _CAPTURED_SEGMENTS {
+    USHORT Cs;
+    USHORT Ss;
+    USHORT Ds;
+    USHORT Es;
+    USHORT Fs;
+    USHORT Gs;
+    USHORT Tr;
+    USHORT Ldtr;
+    GDTR   Gdtr;
+    GDTR   Idtr;
+} CAPTURED_SEGMENTS, *PCAPTURED_SEGMENTS;
 #pragma pack(pop)
 
-extern void CaptureSegmentsASM(PCAPTURED_SEGMENTS Segments);
-extern void GetGdtr(PGDTR Gdtr);
+void CaptureContext(PCPU_CONTEXT ContextRecord);
+void RestoreContext(PCPU_CONTEXT ContextRecord);
+void CaptureSegmentsASM(PCAPTURED_SEGMENTS Segments);
+void GetGdtr(PGDTR Gdtr);
+void GetIdtr(PGDTR Idtr);
