@@ -109,8 +109,12 @@ NTSTATUS AllocateMemory(PVCPU_DATA Vcpu){
 
 }
 
-NTSTATUS free_memory(PVCPU_DATA Vcpu){
-    if(Vcpu->VmxonVa){
+NTSTATUS free_memory(PVCPU_DATA Vcpu) {
+    if (!Vcpu) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (Vcpu->VmxonVa) {
         MmFreeContiguousMemorySpecifyCache(Vcpu->VmxonVa, PAGE_SIZE, MmCached);
         Vcpu->VmxonPa.QuadPart = 0LL;
         Vcpu->VmxonVa = NULL;
@@ -122,11 +126,44 @@ NTSTATUS free_memory(PVCPU_DATA Vcpu){
         Vcpu->HostRsp = 0;
     }
 
-    if(Vcpu->VmcsVa){
+    if (Vcpu->VmcsVa) {
         MmFreeContiguousMemorySpecifyCache(Vcpu->VmcsVa, PAGE_SIZE, MmCached);
         Vcpu->VmcsPa.QuadPart = 0LL;
         Vcpu->VmcsVa = NULL;
     }
+    
+    if (Vcpu->Ept.PdVas) {
+        for (UINT32 g = 0; g < Vcpu->Ept.PdCount; g++) {
+            if (Vcpu->Ept.PdVas[g]) {
+                MmFreeContiguousMemorySpecifyCache(Vcpu->Ept.PdVas[g], PAGE_SIZE, MmCached);
+                Vcpu->Ept.PdVas[g] = NULL;
+            }
+        }
+        ExFreePoolWithTag(Vcpu->Ept.PdVas, MY_POOL_TAG);
+        Vcpu->Ept.PdVas = NULL;
+    }
+
+    if (Vcpu->Ept.PdPas) {
+        ExFreePoolWithTag(Vcpu->Ept.PdPas, MY_POOL_TAG);
+        Vcpu->Ept.PdPas = NULL;
+    }
+
+    if (Vcpu->Ept.PdptVa) {
+        MmFreeContiguousMemorySpecifyCache(Vcpu->Ept.PdptVa, PAGE_SIZE, MmCached);
+        Vcpu->Ept.PdptVa = NULL;
+    }
+
+    if (Vcpu->Ept.Pml4Va) {
+        MmFreeContiguousMemorySpecifyCache(Vcpu->Ept.Pml4Va, PAGE_SIZE, MmCached);
+        Vcpu->Ept.Pml4Va = NULL;
+    }
+
+    Vcpu->Ept.PdCount = 0;
+    Vcpu->Ept.Pml4Pa = 0;
+    Vcpu->Ept.PdptPa = 0;
+    Vcpu->Ept.Eptp = 0;
+
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS sincForEveryCore(void) {

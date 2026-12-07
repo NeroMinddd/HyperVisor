@@ -93,3 +93,114 @@ NTSTATUS EptWalkGpa(
 
     return STATUS_SUCCESS;
 }
+
+static UINT64 BuildEptPointer(UINT64 Pml4PhysAddr) {
+    UINT64 walkLenMinusOne = 3ULL; 
+    return (Pml4PhysAddr & EPT_PFN_MASK) |
+           EPT_MEMTYPE_WB |
+           (walkLenMinusOne << 3);
+}
+
+typedef struct _EPT_STATE {
+    UINT64* Pml4Va;
+    UINT64  Pml4Pa;
+    UINT64* PdptVa;
+    UINT64  PdptPa;
+    UINT64** PdVas;
+    UINT64*  PdPas;
+    UINT32   PdCount;
+    UINT64   Eptp;
+} EPT_STATE, *PEPT_STATE;
+
+static VOID* AllocZero4KbPage(UINT64* OutPhysAddr) {
+    PHYSICAL_ADDRESS low = { 0 }, high = { 0 }, boundary = { 0 };
+    high.QuadPart = -1;
+
+    VOID* va = MmAllocateContiguousMemorySpecifyCache(
+        PAGE_SIZE, low, high, boundary, MmCached);
+    if (!va) {
+        *OutPhysAddr = 0;
+        return NULL;
+    }
+
+    RtlZeroMemory(va, PAGE_SIZE);
+    *OutPhysAddr = (UINT64)MmGetPhysicalAddress(va).QuadPart;
+    return va;
+}
+
+NTSTATUS EptInitializeIdentity(PEPT_STATE Ept, UINT32 GigabytesToMap) {
+    if (!Ept || GigabytesToMap == 0 || GigabytesToMap > 512) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RtlZeroMemory(Ept, sizeof(*Ept));
+
+    Ept->Pml4Va = (UINT64*)AllocZero4KbPage(&Ept->Pml4Pa);
+    Ept->PdptVa = (UINT64*)AllocZero4KbPage(&Ept->PdptPa);
+    if (!Ept->Pml4Va || !Ept->PdptVa) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Ept->PdCount = GigabytesToMap;
+    Ept->PdVas = (UINT64**)ExAllocatePool2(
+        POOL_FLAG_NON_PAGED, sizeof(UINT64*) * Ept->PdCount, 'tpeD');
+    Ept->PdPas = (UINT64*)ExAllocatePool2(
+        POOL_FLAG_NON_PAGED, sizeof(UINT64) * Ept->PdCount, 'tpeP');
+    if (!Ept->PdVas || !Ept->PdPas) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    RtlZeroMemory(Ept->PdVas, sizeof(UINT64*) * Ept->PdCount);
+    RtlZeroMemory(Ept->PdPas, sizeof(UINT64) * Ept->PdCount);
+
+    Ept->Pml4Va[0] = (Ept->PdptPa & EPT_PFN_MASK) | EPT_RWX_BITS;
+
+    for (UINT32 g = 0; g < Ept->PdCount; g++) {
+        UINT64 pdPa = 0;
+        UINT64* pdVa = (UINT64*)AllocZero4KbPage(&pdPa);
+        if (!pdVa) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
+        Ept->PdVas[g] = pdVa;
+        Ept->PdPas[g] = pdPa;
+
+        Ept->PdptVa[g] = (pdPa & EPT_PFN_MASK) | EPT_RWX_BITS;
+
+        for (UINT32 i = 0; i < 512; i++) {
+            UINT64 gpa2Mb = ((UINT64)g << 30) | ((UINT64)i << 21);
+            pdVa[i] = (gpa2Mb & 0x000FFFFFFFE00000ULL) |
+                      (EPT_MEMTYPE_WB << 0) |
+                      EPT_LARGE_PAGE_BIT |
+                      EPT_RWX_BITS;
+        }
+    }
+
+    Ept->Eptp = BuildEptPointer(Ept->Pml4Pa);
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN IsEptSupportedByCpu(VOID) {
+    UINT64 procCtls2 = __readmsr(IA32_VMX_PROCBASED_CTLS2_MSR);
+    UINT32 allowedOne = (UINT32)(procCtls2 >> 32);
+
+    if ((allowedOne & SECONDARY_EXEC_ENABLE_EPT) == 0) {
+        return FALSE;
+    }
+
+    UINT64 eptCap = __readmsr(IA32_VMX_EPT_VPID_CAP_MSR);
+    if ((eptCap & VMX_EPT_VPID_CAP_2MB_PAGE) == 0) {
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+
+
+ULONG32 secCtl = 0;
+__vmx_vmread(VMCS_SECONDARY_EXEC_CTL, &secCtl);
+secCtl |= SECONDARY_EXEC_ENABLE_EPT;
+__vmx_vmwrite(VMCS_SECONDARY_EXEC_CTL, secCtl);
+
+__vmx_vmwrite(VMCS_EPT_POINTER, Ept->Eptp);
