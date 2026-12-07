@@ -18,6 +18,9 @@
 #define IA32_VMX_TRUE_PROCBASED_CTLS    (0x48EULL)
 #define IA32_VMX_TRUE_EXIT_CTLS         (0x48FULL)
 #define IA32_VMX_TRUE_ENTRY_CTLS        (0x490ULL)
+#define VMCS_GUEST_CR0                  0x00006800ULL
+#define VMCS_GUEST_CR3                  0x00006802ULL
+#define VMCS_GUEST_CR4                  0x00006804ULL
 
 #define VMCS_GUEST_DR7                  0x0000681A
 #define VMCS_GUEST_RSP                  (0x681CULL)

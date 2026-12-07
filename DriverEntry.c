@@ -34,6 +34,7 @@ NTSTATUS checkControlRegisters(){
     __writecr0(cr0);
 
     ULONG_PTR cr4 = __readcr4();
+    cr4 |= (1ULL << 13);
     cr4 |= __readmsr(IA32_VMX_CR4_FIXED0);
     cr4 &= __readmsr(IA32_VMX_CR4_FIXED1);
     __writecr4(cr4);
@@ -61,6 +62,7 @@ bool IA32_FEATURE_CONTROL(){
 
 NTSTATUS AllocateMemory(PVCPU_DATA Vcpu){
 
+    Vcpu->HostStackSize = PAGE_SIZE * 6;
     Vcpu->HostStackBase = 
     ExAllocatePool2(
     POOL_FLAG_NON_PAGED,
@@ -70,7 +72,7 @@ NTSTATUS AllocateMemory(PVCPU_DATA Vcpu){
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    ULONG_PTR Vcpu->HostRsp = 
+    Vcpu->HostRsp = 
     (PVOID)
     (((ULONG_PTR)
     Vcpu->HostStackBase + HOST_STACK_SIZE - 0x40) & ~0xFULL);
@@ -98,27 +100,28 @@ NTSTATUS AllocateMemory(PVCPU_DATA Vcpu){
     *(UINT32*)vmcsVa = revID;
 
     Vcpu->VmxonVa = vmxonVa;
-    Vcpu->VmxonPa = MmGetPhysicalAddress(VmxonVa);
+    Vcpu->VmxonPa = MmGetPhysicalAddress(Vcpu->VmxonVa);
 
     Vcpu->VmcsVa = vmcsVa;
-    Vcpu->VmcsPa = MmGetPhysicalAddress(vmcsVa);
+    Vcpu->VmcsPa = MmGetPhysicalAddress(Vcpu->VmcsVa);
 
     return STATUS_SUCCESS;
 
 }
 
-void free_memory(PVCPU_DATA Vcpu){
+NTSTATUS free_memory(PVCPU_DATA Vcpu){
     if(Vcpu->VmxonVa){
         MmFreeContiguousMemorySpecifyCache(Vcpu->VmxonVa, PAGE_SIZE, MmCached);
         Vcpu->VmxonPa.QuadPart = 0LL;
         Vcpu->VmxonVa = NULL;
     }
 
-    if(InitVmcs(Vcpu->Vmcs.QuadPart, Vcpu->HostRsp, Vcpu->GuestRsp, Vcpu->GuestRip)){
+    if (Vcpu->HostStackBase) {
         ExFreePoolWithTag(Vcpu->HostStackBase, MY_POOL_TAG);
-        return STATUS_UNSUCCESSFUL;
+        Vcpu->HostStackBase = NULL;
+        Vcpu->HostRsp = 0;
     }
-    
+
     if(Vcpu->VmcsVa){
         MmFreeContiguousMemorySpecifyCache(Vcpu->VmcsVa, PAGE_SIZE, MmCached);
         Vcpu->VmcsPa.QuadPart = 0LL;
@@ -132,7 +135,7 @@ NTSTATUS sincForEveryCore(void) {
 
     VcpuDataArray = (PVCPU_DATA)ExAllocatePool2(
         POOL_FLAG_NON_PAGED | POOL_FLAG_ZERO_ALLOCATION,
-        (SIZE_T)proccessorCount * sizeof(Vcpu),
+        (SIZE_T)proccessorCount * sizeof(VCPU_DATA),
         'VCPU'
     );
 
@@ -163,7 +166,28 @@ NTSTATUS sincForEveryCore(void) {
             KeRevertToUserAffinityThreadEx(Old_Affinity);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        KeRevertToUserAffinityThreadEx(Old_Affinity);
+
+        if (__vmx_on(&VcpuDataArray[i].VmxonPa.QuadPart) != 0) {
+            for (int k = 0; k <= i; k++) {
+                free_memory(&VcpuDataArray[k]);
+            }
+            ExFreePoolWithTag(VcpuDataArray, 'VCPU');
+            VcpuDataArray = NULL;
+            proccessorCount = 0;
+            KeRevertToUserAffinityThreadEx(Old_Affinity);
+            return STATUS_UNSUCCESSFUL;
+        }
+        
+        if (!NT_SUCCESS(InitVmcs(&VcpuDataArray[i]))) {
+            for (int k = 0; k <= i; k++) {
+                free_memory(&VcpuDataArray[k]);
+            }
+            ExFreePoolWithTag(VcpuDataArray, 'VCPU');
+            VcpuDataArray = NULL;
+            proccessorCount = 0;
+            KeRevertToUserAffinityThreadEx(Old_Affinity);
+            return STATUS_UNSUCCESSFUL;
+        }
         
     }
 
