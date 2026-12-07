@@ -62,6 +62,7 @@ typedef struct _VCPU_DATA {
     PHYSICAL_ADDRESS VmcsPa;
     PVOID HostRsp;
     PVOID HostStackBase;
+    SIZE_T HostStackSize;
     PVOID GuestRip;
     PVOID GuestRsp;
 } VCPU_DATA, *PVCPU_DATA;

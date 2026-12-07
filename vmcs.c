@@ -120,8 +120,8 @@ NTSTATUS fillSegmentData(
 }
 
 
-NTSTATUS segmentState(PSEGMENT_STATE sgSt, PGDTR gdt){
-    CAPTURED_SEGMENTS(cs, ss, ds, es, fs, gs, LDTR, TR);
+NTSTATUS sgSttate(PSEGMENT_STATE sgSt, PGDTR gdt){
+    CAPTURED_sgSt(cs, ss, ds, es, fs, gs, LDTR, TR);
 
     fillSegmentData(gdtBase, es,   VMCS_GUEST_ES_SELECTOR,   VMCS_GUEST_ES_BASE,   VMCS_GUEST_ES_LIMIT,   VMCS_GUEST_ES_AR_BYTES);
     fillSegmentData(gdtBase, cs,   VMCS_GUEST_CS_SELECTOR,   VMCS_GUEST_CS_BASE,   VMCS_GUEST_CS_LIMIT,   VMCS_GUEST_CS_AR_BYTES);
@@ -150,7 +150,23 @@ NTSTATUS segmentState(PSEGMENT_STATE sgSt, PGDTR gdt){
     return STATUS_SUCCESS;
 }
 
-NTSTATUS hostStateArea(PCAPTURED_SEGMENTS sgSt, PVCPU_DATA Vcpu){
+NTSTATUS getRgBaseAddr(segment, gdtBase){
+    ULONG64 index = segment & 0xF8ULL;
+    ULONG64 addr = gdtBase + segment;
+    ULONG64 desc = *(volatile ULONG64*) addr;
+
+    ULONG64 base = ((desc >> 16) & 0xFFFFFFULL) |
+                    (((desc >> 56) & 0xFFULL) << 24);
+
+    if(((desc >> 44) & 1ULL) == 0){
+        ULONG32 baseHigh = *(volatile ULONG32*)(addr + 8);
+        base |= ((ULONG64)baseHigh << 32);
+    }
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS hostStateArea(PCAPTURED_SEGMENTS sgSt, PGDTR gtr PVCPU_DATA Vcpu){
 
     ULONG_PTR cr0 = __readcr0();
     ULONG_PTR cr3 = __readcr3();
@@ -167,6 +183,44 @@ NTSTATUS hostStateArea(PCAPTURED_SEGMENTS sgSt, PVCPU_DATA Vcpu){
 
     CAPTURED_SEGMENTS(cs, ss, ds, es, fs, gs, LDTR, TR);
 
-    
+    if (__vmx_vmwrite(VMCS_HOST_ES_SELECTOR, sgSt->Es) != 0) return STATUS_UNSUCCESSFUL;
+    if (__vmx_vmwrite(VMCS_HOST_CS_SELECTOR, sgSt->Cs) != 0) return STATUS_UNSUCCESSFUL;
+    if (__vmx_vmwrite(VMCS_HOST_SS_SELECTOR, sgSt->Ss) != 0) return STATUS_UNSUCCESSFUL;
+    if (__vmx_vmwrite(VMCS_HOST_DS_SELECTOR, sgSt->Ds) != 0) return STATUS_UNSUCCESSFUL;
+    if (__vmx_vmwrite(VMCS_HOST_FS_SELECTOR, sgSt->Fs) != 0) return STATUS_UNSUCCESSFUL;
+    if (__vmx_vmwrite(VMCS_HOST_GS_SELECTOR, sgSt->Gs) != 0) return STATUS_UNSUCCESSFUL;
+    if (__vmx_vmwrite(VMCS_HOST_TR_SELECTOR, sgSt->Tr) != 0) return STATUS_UNSUCCESSFUL;
+
+    GDTR gdtr = {0};
+    GetGdtr(&gdtr);
+
+    ULONG64 fsBase = __readmsr(VMCS_HOST_FS_BASE);
+    ULONG64 gsBase = __readmsr(VMCS_HOST_GS_BASE);
+    ULONG64 trBase = getRgBaseAddr(sgSt->Tr, gtr->base);
+
+    Vcpu->HostRsp = ((ULONG64)HostStackBase + HostStackSize) & ~0xFULL;
+
+    if (__vmx_vmwrite(VMCS_HOST_RSP, hostStackTop) != 0) {
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    extern void VmExitHandlerAsm(void);
+
+    if (__vmx_vmwrite(VMCS_HOST_RIP, (ULONG64)VmExitHandlerAsm) != 0) {
+        return STATUS_UNSUCCESSFUL;
+    }
 
 }
+
+static ULONG64 adjust(ULONG64 ds, ULONG32 msrLow, ULONG32 msrHigh){
+    ULONG64 msr = __readmsr(msrHigh);
+    ULONG32 allowed0 = (ULONG32)(msr & 0xFFFFFFFFULL);
+    ULONG32 allowed1 = (ULONG32)(msr>> 32);
+
+    ULONG32 val = (ULONG32)ds;
+    val |= allowed0;
+    val &= allowed1;
+    UNREFFERENCED_PARAMETER(msrLow);
+    return (ULONG32)val;
+}
+
