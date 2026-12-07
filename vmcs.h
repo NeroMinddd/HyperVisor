@@ -57,6 +57,22 @@
 #define VMCS_HOST_IA32_EFER             0x00002C02ULL
 #define VMCS_HOST_RSP                   0x00006C14ULL
 #define VMCS_HOST_RIP                   0x00006C16ULL
+#define VMCS_EXIT_REASON                0x00004402ULL
+#define VMCS_EXIT_QUALIFICATION         0x00006400ULL
+#define VMCS_VM_EXIT_INSTRUCTION_LEN    0x0000440CULL
+#define EPT_POINTER                     0x201AULL
+#define SECONDARY_VM_EXEC_CONTROL       0x401EULL
+#define INVEPT_TYPE_SINGLE_CONTEXT  1ULL
+#define INVEPT_TYPE_ALL_CONTEXT     2ULL
+#define EPT_READ_BIT            (1ULL << 0)
+#define EPT_WRITE_BIT           (1ULL << 1)
+#define EPT_EXEC_BIT            (1ULL << 2)
+#define EPT_MEMTYPE_WB          (6ULL << 3)
+#define EPT_LARGE_PAGE_BIT      (1ULL << 7)
+#define EPT_PFN_MASK            0x000FFFFFFFFFF000ULL
+#define VMCS_SECONDARY_EXEC_CTL 0x0000401EULL
+#define VMCS_EPT_POINTER        0x0000201AULL
+#define SECONDARY_EXEC_ENABLE_EPT (1UL << 1)
 
 typedef struct _VCPU_DATA {
     PVOID VmxonVa;
@@ -125,8 +141,27 @@ typedef struct _CAPTURED_SEGMENTS {
 } CAPTURED_SEGMENTS, *PCAPTURED_SEGMENTS;
 #pragma pack(pop)
 
+#pragma pack(push, 1)
+typedef struct _INVEPT_DESC {
+    UINT64 Eptp;
+    UINT64 Reserved;
+} INVEPT_DESC, *PINVEPT_DESC;
+#pragma pack(pop)
+
+typedef struct _EPT_WALK_RESULT {
+    UINT64* Pml4e;
+    UINT64* Pdpte;
+    UINT64* Pde;
+    UINT64* Pte;          
+    ULONG32  PageOffset;  
+    BOOLEAN IsLargePage;  
+} EPT_WALK_RESULT, *PEPT_WALK_RESULT;
+
+
 void CaptureContext(PCPU_CONTEXT ContextRecord);
 void RestoreContext(PCPU_CONTEXT ContextRecord);
 void CaptureSegmentsASM(PCAPTURED_SEGMENTS Segments);
 void GetGdtr(PGDTR Gdtr);
 void GetIdtr(PGDTR Idtr);
+void VmExitHandlerAsm(VOID);
+BOOLEAN AsmInvept(UINT64 InveptType, PVOID Descriptor);
