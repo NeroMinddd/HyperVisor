@@ -11,6 +11,8 @@ Build & Test Setup
 
 Note
 
+Later, I’ll add nested virtualization and 20-level memory translation.
+
 Purely a personal research project to dig deeper into Intel CPU internals and Windows kernel architecture.
 
 
@@ -25,5 +27,7 @@ Purely a personal research project to dig deeper into Intel CPU internals and Wi
 • Тестирование: VMware Workstation (с вложенной виртуализацией) + WinDbg по KDNET
 
 Примечание
+
+Потом добавлю вложенную виртуализацию и 20 уровневую трансляцию памяти.
 
 Чисто личный исследовательский проект для глубокого изучения архитектуры процессоров Intel и внутреннего устройства ядра Windows.
