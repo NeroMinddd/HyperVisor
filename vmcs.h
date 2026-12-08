@@ -78,6 +78,22 @@
 #define VMX_EPT_VPID_CAP_2MB_PAGE      (1ULL << 16)
 #define VMX_EPT_VPID_CAP_INVEPT_SINGLE (1ULL << 20)
 #define VMX_EPT_VPID_CAP_INVEPT_ALL    (1ULL << 21)
+#define VMCS_GUEST_PHYSICAL_ADDRESS     0x00002400ULL
+#define VMCS_PRIMARY_PROC_EXEC_CTL      0x00004002ULL
+#define PRIMARY_EXEC_MONITOR_TRAP_FLAG  (1UL << 27)
+#define EXIT_REASON_EPT_VIOLATION       48
+#define EXIT_REASON_MONITOR_TRAP_FLAG   37
+#define EPT_VIOLATION_READ              (1ULL << 0)
+#define EPT_VIOLATION_WRITE             (1ULL << 1)
+#define EPT_VIOLATION_EXEC              (1ULL << 2)
+#define EPT_VIOLATION_READABLE          (1ULL << 3)
+#define EPT_VIOLATION_WRITABLE          (1ULL << 4)
+#define EPT_VIOLATION_EXECUTABLE        (1ULL << 5)
+#define VMX_EPT_VPID_CAP_EXECUTE_ONLY   (1ULL << 0)
+#define PAGE_OFFSET_MASK 0x0000000000000FFFULL
+#define EPT_ALL_ACCESS_MASK (EPT_READ_BIT | EPT_WRITE_BIT | EPT_EXEC_BIT)
+#define EXIT_REASON_CPUID 10
+#define EXIT_REASON_VMCALL 18
 
 typedef struct _VCPU_DATA {
     PVOID VmxonVa;
@@ -89,6 +105,7 @@ typedef struct _VCPU_DATA {
     SIZE_T HostStackSize;
     PVOID GuestRip;
     PVOID GuestRsp;
+    PEPT_HOOK_ENTRY PendingMtfHook;
 } VCPU_DATA, *PVCPU_DATA;
 
 BOOLEAN InitVmcs(
@@ -162,7 +179,49 @@ typedef struct _EPT_WALK_RESULT {
     BOOLEAN IsLargePage;  
 } EPT_WALK_RESULT, *PEPT_WALK_RESULT;
 
+typedef struct _EPT_STATE {
+    UINT64* Pml4Va;
+    UINT64  Pml4Pa;
+    UINT64* PdptVa;
+    UINT64  PdptPa;
+    UINT64** PdVas;
+    UINT64*  PdPas;
+    UINT32   PdCount;
+    UINT64   Eptp;
+    LIST_ENTRY HookList;            
+    LIST_ENTRY SplitList;           
+    KSPIN_LOCK EptLock;
+} EPT_STATE, *PEPT_STATE;
 
+typedef struct _EPT_HOOK_ENTRY {
+    LIST_ENTRY ListEntry;
+
+    PVOID  TargetVirtualAddress;    
+    UINT64 TargetPhysicalAddress;  
+    UINT64 OriginalPagePa;         
+    UINT64 OriginalPteValue;        
+    DECLSPEC_ALIGN(PAGE_SIZE) UCHAR FakePageVa[PAGE_SIZE]; 
+    UINT64 FakePagePa;             
+    UINT64 FakePteValue;          
+    UINT64* PteEntry;               
+    PVOID  TrampolineVa;          
+} EPT_HOOK_ENTRY, *PEPT_HOOK_ENTRY;
+
+typedef struct _EPT_SPLIT_ENTRY {
+    LIST_ENTRY ListEntry;
+    DECLSPEC_ALIGN(PAGE_SIZE) UINT64 Pml1[512];
+    UINT64* PdeEntry;                           
+    UINT64  OriginalPdeValue;                   
+} EPT_SPLIT_ENTRY, *PEPT_SPLIT_ENTRY;
+
+typedef struct _INVEPT_DESCRIPTOR {
+    UINT64 Eptp;
+    UINT64 Reserved;
+} INVEPT_DESCRIPTOR, *PINVEPT_DESCRIPTOR;
+
+NTSTATUS EptWalkGpa(UINT64 Pml4Pa, UINT64 Gpa, PEPT_WALK_RESULT OutWalk);
+VOID EptInvalidateAllCores(UINT64 Eptp);
+VOID EptSetMtf(BOOLEAN Enable);
 void CaptureContext(PCPU_CONTEXT ContextRecord);
 void RestoreContext(PCPU_CONTEXT ContextRecord);
 void CaptureSegmentsASM(PCAPTURED_SEGMENTS Segments);

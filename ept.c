@@ -101,17 +101,6 @@ static UINT64 BuildEptPointer(UINT64 Pml4PhysAddr) {
            (walkLenMinusOne << 3);
 }
 
-typedef struct _EPT_STATE {
-    UINT64* Pml4Va;
-    UINT64  Pml4Pa;
-    UINT64* PdptVa;
-    UINT64  PdptPa;
-    UINT64** PdVas;
-    UINT64*  PdPas;
-    UINT32   PdCount;
-    UINT64   Eptp;
-} EPT_STATE, *PEPT_STATE;
-
 static VOID* AllocZero4KbPage(UINT64* OutPhysAddr) {
     PHYSICAL_ADDRESS low = { 0 }, high = { 0 }, boundary = { 0 };
     high.QuadPart = -1;
@@ -195,6 +184,37 @@ static BOOLEAN IsEptSupportedByCpu(VOID) {
 
     return TRUE;
 }
+
+VOID EptInvalidateSingleContextLocal(UINT64 Eptp) {
+    if (!Eptp) {
+        return;
+    }
+
+    INVEPT_DESCRIPTOR desc = { 0 };
+    desc.Eptp = Eptp;
+    desc.Reserved = 0;
+
+    BOOLEAN failed = AsmInvept(INVEPT_TYPE_SINGLE_CONTEXT, &desc);
+    if (failed) {
+        AsmInvept(INVEPT_TYPE_ALL_CONTEXT, &desc);
+    }
+}
+
+static ULONG_PTR NTAPI EptIpiInvalidateRoutine(ULONG_PTR Context) {
+    UINT64 eptp = *(UINT64*)Context;
+    EptInvalidateSingleContextLocal(eptp);
+    return 0;
+}
+
+VOID EptInvalidateAllCores(UINT64 Eptp) {
+    if (!Eptp) {
+        return;
+    }
+
+    KeIpiGenericCall(EptIpiInvalidateRoutine, (ULONG_PTR)&Eptp);
+}
+
+
 
 
 

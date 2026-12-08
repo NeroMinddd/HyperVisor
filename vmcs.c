@@ -36,7 +36,6 @@ static ULONG_PTR getRG(ULONG_PTR val, UINT64 fixedmsr0, UINT64 fixedmsr1) {
     return val;
 }
 
-// В функцию writeCtrlRg (строки 42, 44, 46)
 NTSTATUS writeCtrlRg(VOID) {
     ULONG_PTR cr0 = __readcr0();
     ULONG_PTR cr3 = __readcr3();
