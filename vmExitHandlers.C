@@ -16,7 +16,7 @@ static VOID HandleCpuid(PCPU_CONTEXT Regs, ULONG64 InstLen) {
     __cpuidex(info, (int)leaf, (int)subLeaf);
 
     if (leaf == 1) {
-=        info[2] |= (1 << 31);
+        info[2] |= (1 << 31);
     }
 
     Regs->Rax = (ULONG64)(UINT32)info[0];
