@@ -1,137 +1,113 @@
 #include <ntddk.h>
-#include <stdbool.h>
 #include <intrin.h>
-#include <vmcs.h>
-
-#define  IA32_FEATURE_CONTROL_MSR 0x3A
-#define  IA32_FEATURE_CONTROL_LOCK_BIT (1 << 0)
-#define  IA32_FEATURE_CONTROL_VMX_OUTSIDE_SMX (1 << 2)
-#define  IA32_VMX_CR0_FIXED0 (0x486)
-#define  IA32_VMX_CR0_FIXED1 (0x487) 
-#define  IA32_VMX_CR4_FIXED0 (0x488)
-#define  IA32_VMX_CR4_FIXED1 (0x489)
-
-#define PAGE_SIZE 4096
-
+#include "vmcs.h"
 
 PVCPU_DATA VcpuDataArray = NULL;
-int proccessorCount = 0;
+ULONG ProcessorCount = 0;
 
-bool Cpuid_Check()
+BOOLEAN CpuidCheck(VOID)
 {
-    int cpuInfo[4];
+    int cpuInfo[4] = { 0 };
     __cpuid(cpuInfo, 1);
-    
-    bool check_virt = (cpuInfo[2] & (1U << 5)) != 0;
-     return check_virt;
-    
+    return (cpuInfo[2] & (1U << 5)) != 0;
 }
 
-NTSTATUS checkControlRegisters(){
+NTSTATUS CheckControlRegisters(VOID)
+{
     ULONG_PTR cr0 = __readcr0();
-    cr0 |= __readmsr(IA32_VMX_CR0_FIXED0);
-    cr0 &= __readmsr(IA32_VMX_CR0_FIXED1);
+    cr0 |= (ULONG_PTR)__readmsr(IA32_VMX_CR0_FIXED0);
+    cr0 &= (ULONG_PTR)__readmsr(IA32_VMX_CR0_FIXED1);
     __writecr0(cr0);
 
     ULONG_PTR cr4 = __readcr4();
     cr4 |= (1ULL << 13);
-    cr4 |= __readmsr(IA32_VMX_CR4_FIXED0);
-    cr4 &= __readmsr(IA32_VMX_CR4_FIXED1);
+    cr4 |= (ULONG_PTR)__readmsr(IA32_VMX_CR4_FIXED0);
+    cr4 &= (ULONG_PTR)__readmsr(IA32_VMX_CR4_FIXED1);
     __writecr4(cr4);
-    
+
     return STATUS_SUCCESS;
 }
 
-bool IA32_FEATURE_CONTROL(){
-    ULONG64 msr = __readmsr(IA32_FEATURE_CONTROL_MSR);
-    ULONG64 lock_bit = (msr & (IA32_FEATURE_CONTROL_LOCK_BIT));
-    ULONG64 vmx_outside_smx = (msr & (IA32_FEATURE_CONTROL_VMX_OUTSIDE_SMX));
+BOOLEAN CheckFeatureControl(VOID)
+{
+    ULONG64 msr = __readmsr(IA32_FEATURE_CONTROL);
+    const ULONG64 lockBit = (1ULL << 0);
+    const ULONG64 vmxOutsideSmx = (1ULL << 2);
 
-   if((msr & IA32_FEATURE_CONTROL_LOCK_BIT)  == 0){
-    msr |= (IA32_FEATURE_CONTROL_LOCK_BIT | IA32_FEATURE_CONTROL_VMX_OUTSIDE_SMX);
-    __writemsr(IA32_FEATURE_CONTROL_MSR, msr);
-    return true;
-   }else{
-    if(vmx_outside_smx != 0){
-        return true;
-    }else{
-        return false;
+    if ((msr & lockBit) == 0) {
+        msr |= (lockBit | vmxOutsideSmx);
+        __writemsr(IA32_FEATURE_CONTROL, msr);
+        return TRUE;
     }
-   }
+
+    return (msr & vmxOutsideSmx) != 0;
 }
 
-NTSTATUS AllocateMemory(PVCPU_DATA Vcpu){
-
-    Vcpu->HostStackSize = PAGE_SIZE * 6;
-    Vcpu->HostStackBase = 
-    ExAllocatePool2(
-    POOL_FLAG_NON_PAGED,
-    HOST_STACK_SIZE,
-    MY_POOL_TAG);
-    if(!Vcpu->HostStackBase){
+NTSTATUS AllocateMemory(PVCPU_DATA Vcpu)
+{
+    Vcpu->HostStackSize = HOST_STACK_SIZE;
+    Vcpu->HostStackBase = ExAllocatePoolWithTag(NonPagedPool, HOST_STACK_SIZE, MY_POOL_TAG);
+    if (!Vcpu->HostStackBase) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    Vcpu->HostRsp = 
-    (PVOID)
-    (((ULONG_PTR)
-    Vcpu->HostStackBase + HOST_STACK_SIZE - 0x40) & ~0xFULL);
+    Vcpu->HostRsp = (PVOID)(((ULONG_PTR)Vcpu->HostStackBase + HOST_STACK_SIZE - 0x40) & ~0xFULL);
 
-    PVOID vmxonVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, 0, -1, 0, MmCached);
+    PHYSICAL_ADDRESS low = { 0 };
+    PHYSICAL_ADDRESS high = { .QuadPart = -1 };
+    PHYSICAL_ADDRESS boundary = { 0 };
 
-    PVOID vmcsVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, 0, -1, 0, MmCached);
+    PVOID vmxonVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, low, high, boundary, MmCached);
+    PVOID vmcsVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, low, high, boundary, MmCached);
 
-    if(!vmxonVa || !vmcsVa){
-        if(vmxonVa) MmFreeContiguousMemorySpecifyCache(vmxonVa, PAGE_SIZE, MmCached);
-        
-        if(vmcsVa) MmFreeContiguousMemorySpecifyCache(vmcsVa, PAGE_SIZE, MmCached);
-
+    if (!vmxonVa || !vmcsVa) {
+        if (vmxonVa) MmFreeContiguousMemorySpecifyCache(vmxonVa, PAGE_SIZE, MmCached);
+        if (vmcsVa) MmFreeContiguousMemorySpecifyCache(vmcsVa, PAGE_SIZE, MmCached);
+        ExFreePoolWithTag(Vcpu->HostStackBase, MY_POOL_TAG);
+        Vcpu->HostStackBase = NULL;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    RtlZeroMemory(vmcsVa, PAGE_SIZE);
     RtlZeroMemory(vmxonVa, PAGE_SIZE);
+    RtlZeroMemory(vmcsVa, PAGE_SIZE);
 
-    
-
-    UINT32 revID = (UINT32)(__readmsr(0x480) & (0x7FFFFFFF));
-
-    *(UINT32*)vmxonVa = revID;
-    *(UINT32*)vmcsVa = revID;
+    UINT32 revId = (UINT32)(__readmsr(IA32_VMX_BASIC) & 0x7FFFFFFFULL);
+    *(UINT32*)vmxonVa = revId;
+    *(UINT32*)vmcsVa = revId;
 
     Vcpu->VmxonVa = vmxonVa;
-    Vcpu->VmxonPa = MmGetPhysicalAddress(Vcpu->VmxonVa);
+    Vcpu->VmxonPa = MmGetPhysicalAddress(vmxonVa);
 
     Vcpu->VmcsVa = vmcsVa;
-    Vcpu->VmcsPa = MmGetPhysicalAddress(Vcpu->VmcsVa);
+    Vcpu->VmcsPa = MmGetPhysicalAddress(vmcsVa);
 
     return STATUS_SUCCESS;
-
 }
 
-NTSTATUS free_memory(PVCPU_DATA Vcpu) {
+NTSTATUS FreeMemory(PVCPU_DATA Vcpu)
+{
     if (!Vcpu) {
         return STATUS_INVALID_PARAMETER;
     }
 
     if (Vcpu->VmxonVa) {
         MmFreeContiguousMemorySpecifyCache(Vcpu->VmxonVa, PAGE_SIZE, MmCached);
-        Vcpu->VmxonPa.QuadPart = 0LL;
         Vcpu->VmxonVa = NULL;
+        Vcpu->VmxonPa.QuadPart = 0;
+    }
+
+    if (Vcpu->VmcsVa) {
+        MmFreeContiguousMemorySpecifyCache(Vcpu->VmcsVa, PAGE_SIZE, MmCached);
+        Vcpu->VmcsVa = NULL;
+        Vcpu->VmcsPa.QuadPart = 0;
     }
 
     if (Vcpu->HostStackBase) {
         ExFreePoolWithTag(Vcpu->HostStackBase, MY_POOL_TAG);
         Vcpu->HostStackBase = NULL;
-        Vcpu->HostRsp = 0;
+        Vcpu->HostRsp = NULL;
     }
 
-    if (Vcpu->VmcsVa) {
-        MmFreeContiguousMemorySpecifyCache(Vcpu->VmcsVa, PAGE_SIZE, MmCached);
-        Vcpu->VmcsPa.QuadPart = 0LL;
-        Vcpu->VmcsVa = NULL;
-    }
-    
     if (Vcpu->Ept.PdVas) {
         for (UINT32 g = 0; g < Vcpu->Ept.PdCount; g++) {
             if (Vcpu->Ept.PdVas[g]) {
@@ -166,107 +142,99 @@ NTSTATUS free_memory(PVCPU_DATA Vcpu) {
     return STATUS_SUCCESS;
 }
 
-NTSTATUS sincForEveryCore(void) {
+NTSTATUS InitForEveryCore(VOID)
+{
     NTSTATUS status = STATUS_SUCCESS;
-    proccessorCount = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+    ProcessorCount = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
 
-    VcpuDataArray = (PVCPU_DATA)ExAllocatePool2(
-        POOL_FLAG_NON_PAGED | POOL_FLAG_ZERO_ALLOCATION,
-        (SIZE_T)proccessorCount * sizeof(VCPU_DATA),
+    VcpuDataArray = (PVCPU_DATA)ExAllocatePoolWithTag(
+        NonPagedPool,
+        (SIZE_T)ProcessorCount * sizeof(VCPU_DATA),
         'VCPU'
     );
 
-    if(!VcpuDataArray){
+    if (!VcpuDataArray) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    for (int i = 0; i < proccessorCount; i++){
-        KAFFINITY Old_Affinity = KeSetSystemAffinityThreadEx(1ULL << i);
-        
+    RtlZeroMemory(VcpuDataArray, (SIZE_T)ProcessorCount * sizeof(VCPU_DATA));
+
+    for (ULONG i = 0; i < ProcessorCount; i++) {
+        KAFFINITY oldAffinity = KeSetSystemAffinityThreadEx((KAFFINITY)(1ULL << i));
+
         status = AllocateMemory(&VcpuDataArray[i]);
+        if (!NT_SUCCESS(status)) {
+            goto Cleanup;
+        }
 
-        NTSTATUS CheckCtrl = checkControlRegisters();
+        status = CheckControlRegisters();
+        if (!NT_SUCCESS(status)) {
+            goto Cleanup;
+        }
 
-        ULONG CpuID = Cpuid_Check();
-
-        ULONG IA32 = IA32_FEATURE_CONTROL();
-
-        if(!InitVmcs(Vcpu->VmcsPa,))
-
-        if(!NT_SUCCESS(status) || !NT_SUCCESS(CheckCtrl) || !CpuID || !IA32){
-            for(int k = 0; k <= i; k++){
-                free_memory(&VcpuDataArray[k]);
-            }
-            ExFreePoolWithTag(VcpuDataArray, 'VCPU');
-            VcpuDataArray = NULL;
-            proccessorCount = 0;
-            KeRevertToUserAffinityThreadEx(Old_Affinity);
-            return STATUS_INSUFFICIENT_RESOURCES;
+        if (!CpuidCheck() || !CheckFeatureControl()) {
+            status = STATUS_NOT_SUPPORTED;
+            goto Cleanup;
         }
 
         if (__vmx_on(&VcpuDataArray[i].VmxonPa.QuadPart) != 0) {
-            for (int k = 0; k <= i; k++) {
-                free_memory(&VcpuDataArray[k]);
-            }
-            ExFreePoolWithTag(VcpuDataArray, 'VCPU');
-            VcpuDataArray = NULL;
-            proccessorCount = 0;
-            KeRevertToUserAffinityThreadEx(Old_Affinity);
-            return STATUS_UNSUCCESSFUL;
+            status = STATUS_UNSUCCESSFUL;
+            goto Cleanup;
         }
-        
-        if (!NT_SUCCESS(InitVmcs(&VcpuDataArray[i]))) {
-            for (int k = 0; k <= i; k++) {
-                free_memory(&VcpuDataArray[k]);
-            }
-            ExFreePoolWithTag(VcpuDataArray, 'VCPU');
-            VcpuDataArray = NULL;
-            proccessorCount = 0;
-            KeRevertToUserAffinityThreadEx(Old_Affinity);
-            return STATUS_UNSUCCESSFUL;
+
+        status = InitVmcs(&VcpuDataArray[i]);
+        if (!NT_SUCCESS(status)) {
+            goto Cleanup;
         }
-        
-    }
 
-    return STATUS_SUCCESS;
+        KeRevertToUserAffinityThreadEx(oldAffinity);
+        continue;
 
-}
-
-
-void DriverUnload(PDRIVER_OBJECT DriverObject){
-    UNREFERENCED_PARAMETER(DriverObject);
-
-    if (proccessorCount) {
-        for (int i = 0; i < proccessorCount; i++) {
-            free_memory(&VcpuDataArray[i]);
+    Cleanup:
+        for (ULONG k = 0; k <= i; k++) {
+            FreeMemory(&VcpuDataArray[k]);
         }
         ExFreePoolWithTag(VcpuDataArray, 'VCPU');
         VcpuDataArray = NULL;
-        proccessorCount = 0;
+        ProcessorCount = 0;
+        KeRevertToUserAffinityThreadEx(1ULL << i);
+        return status;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+VOID DriverUnload(PDRIVER_OBJECT DriverObject)
+{
+    UNREFERENCED_PARAMETER(DriverObject);
+
+    if (ProcessorCount && VcpuDataArray) {
+        for (ULONG i = 0; i < ProcessorCount; i++) {
+            FreeMemory(&VcpuDataArray[i]);
+        }
+        ExFreePoolWithTag(VcpuDataArray, 'VCPU');
+        VcpuDataArray = NULL;
+        ProcessorCount = 0;
     }
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
-    UNREFERENCED_PARAMETER(DriverObject);
     UNREFERENCED_PARAMETER(RegistryPath);
-
 
     DriverObject->DriverUnload = DriverUnload;
 
-    if(!Cpuid_Check() || !IA32_FEATURE_CONTROL()){
-        DbgPrint("VMX is not supported or disapled in BIOS. \n");
-
+    if (!CpuidCheck() || !CheckFeatureControl()) {
+        DbgPrint("VMX is not supported or disabled in BIOS.\n");
         return STATUS_NOT_SUPPORTED;
     }
 
-    NTSTATUS status = sincForEveryCore();
-    if(!NT_SUCCESS(status)){
-        DbgPrint("Failed to allocate memory. \n");
+    NTSTATUS status = InitForEveryCore();
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("Failed to initialize VMX on cores.\n");
         return status;
     }
 
-    DbgPrint("Memory is successfully allocated. \n");
-    
+    DbgPrint("VMX initialized successfully on %u cores.\n", ProcessorCount);
     return STATUS_SUCCESS;
 }

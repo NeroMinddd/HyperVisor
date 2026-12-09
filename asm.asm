@@ -87,8 +87,6 @@ GetIdtr PROC
     ret
 GetIdtr ENDP
 
-END
-
 VmExitHandlerAsm PROC
     push r15
     push r14
@@ -132,11 +130,11 @@ VmExitHandlerAsm PROC
     ret
 VmExitHandlerAsm ENDP
 
-END
-
 AsmInvept PROC
-    invept rcx, [rdx]
+    invept rcx, oword ptr [rdx]
     setbe al
     movzx eax, al
     ret
 AsmInvept ENDP
+
+END

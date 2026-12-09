@@ -1,4 +1,3 @@
-#pragma once
 #include <ntddk.h>
 #include <stdint.h>
 #include "vmcs.h"
@@ -21,7 +20,7 @@ static VOID EptSetEntryRights(UINT64* Entry, UINT64 Rights) {
         return;
     }
     *Entry = (*Entry & ~(EPT_READ_BIT | EPT_WRITE_BIT | EPT_EXEC_BIT)) |
-             (Rights & (EPT_READ_BIT | EPT_WRITE_BIT | EPT_EXEC_BIT));
+        (Rights & (EPT_READ_BIT | EPT_WRITE_BIT | EPT_EXEC_BIT));
 }
 
 NTSTATUS EptWalkGpa(
@@ -37,11 +36,10 @@ NTSTATUS EptWalkGpa(
 
     UINT32 pml4Index = (UINT32)((GuestPhysAddr >> 39) & 0x1FFULL);
     UINT32 pdptIndex = (UINT32)((GuestPhysAddr >> 30) & 0x1FFULL);
-    UINT32 pdIndex   = (UINT32)((GuestPhysAddr >> 21) & 0x1FFULL);
-    UINT32 ptIndex   = (UINT32)((GuestPhysAddr >> 12) & 0x1FFULL);
+    UINT32 pdIndex = (UINT32)((GuestPhysAddr >> 21) & 0x1FFULL);
+    UINT32 ptIndex = (UINT32)((GuestPhysAddr >> 12) & 0x1FFULL);
 
     EptResult->PageOffset = (UINT16)(GuestPhysAddr & 0xFFFULL);
-
 
     UINT64* pml4Va = EptPhysToHostVa(Pml4PhysBase);
     if (!pml4Va) {
@@ -54,7 +52,6 @@ NTSTATUS EptWalkGpa(
         return STATUS_NOT_FOUND;
     }
 
-
     UINT64* pdptVa = EptPhysToHostVa(pml4eVal);
     if (!pdptVa) {
         return STATUS_NOT_FOUND;
@@ -65,7 +62,6 @@ NTSTATUS EptWalkGpa(
     if (EptGetEntryRights(pdpteVal) == 0) {
         return STATUS_NOT_FOUND;
     }
-
 
     UINT64* pdVa = EptPhysToHostVa(pdpteVal);
     if (!pdVa) {
@@ -78,12 +74,10 @@ NTSTATUS EptWalkGpa(
         return STATUS_NOT_FOUND;
     }
 
-
     if (pdeVal & EPT_LARGE_PAGE_BIT) {
         EptResult->IsLargePage = TRUE;
         return STATUS_SUCCESS;
     }
-
 
     UINT64* ptVa = EptPhysToHostVa(pdeVal);
     if (!ptVa) {
@@ -95,10 +89,10 @@ NTSTATUS EptWalkGpa(
 }
 
 static UINT64 BuildEptPointer(UINT64 Pml4PhysAddr) {
-    UINT64 walkLenMinusOne = 3ULL; 
+    UINT64 walkLenMinusOne = 3ULL;
     return (Pml4PhysAddr & EPT_PFN_MASK) |
-           EPT_MEMTYPE_WB |
-           (walkLenMinusOne << 3);
+        EPT_MEMTYPE_WB |
+        (walkLenMinusOne << 3);
 }
 
 static VOID* AllocZero4KbPage(UINT64* OutPhysAddr) {
@@ -124,6 +118,10 @@ NTSTATUS EptInitializeIdentity(PEPT_STATE Ept, UINT32 GigabytesToMap) {
 
     RtlZeroMemory(Ept, sizeof(*Ept));
 
+    InitializeListHead(&Ept->HookList);
+    InitializeListHead(&Ept->SplitList);
+    KeInitializeSpinLock(&Ept->EptLock);
+
     Ept->Pml4Va = (UINT64*)AllocZero4KbPage(&Ept->Pml4Pa);
     Ept->PdptVa = (UINT64*)AllocZero4KbPage(&Ept->PdptPa);
     if (!Ept->Pml4Va || !Ept->PdptVa) {
@@ -131,10 +129,8 @@ NTSTATUS EptInitializeIdentity(PEPT_STATE Ept, UINT32 GigabytesToMap) {
     }
 
     Ept->PdCount = GigabytesToMap;
-    Ept->PdVas = (UINT64**)ExAllocatePool2(
-        POOL_FLAG_NON_PAGED, sizeof(UINT64*) * Ept->PdCount, 'tpeD');
-    Ept->PdPas = (UINT64*)ExAllocatePool2(
-        POOL_FLAG_NON_PAGED, sizeof(UINT64) * Ept->PdCount, 'tpeP');
+    Ept->PdVas = (UINT64**)ExAllocatePoolWithTag(NonPagedPool, sizeof(UINT64*) * Ept->PdCount, 'tpeD');
+    Ept->PdPas = (UINT64*)ExAllocatePoolWithTag(NonPagedPool, sizeof(UINT64) * Ept->PdCount, 'tpeP');
     if (!Ept->PdVas || !Ept->PdPas) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -159,9 +155,9 @@ NTSTATUS EptInitializeIdentity(PEPT_STATE Ept, UINT32 GigabytesToMap) {
         for (UINT32 i = 0; i < 512; i++) {
             UINT64 gpa2Mb = ((UINT64)g << 30) | ((UINT64)i << 21);
             pdVa[i] = (gpa2Mb & 0x000FFFFFFFE00000ULL) |
-                      (EPT_MEMTYPE_WB << 0) |
-                      EPT_LARGE_PAGE_BIT |
-                      EPT_RWX_BITS;
+                EPT_MEMTYPE_WB |
+                EPT_LARGE_PAGE_BIT |
+                EPT_RWX_BITS;
         }
     }
 
@@ -214,13 +210,16 @@ VOID EptInvalidateAllCores(UINT64 Eptp) {
     KeIpiGenericCall(EptIpiInvalidateRoutine, (ULONG_PTR)&Eptp);
 }
 
+NTSTATUS EptEnable(PEPT_STATE Ept) {
+    if (!Ept) {
+        return STATUS_INVALID_PARAMETER;
+    }
 
+    ULONG32 secCtl = 0;
+    __vmx_vmread(VMCS_SECONDARY_EXEC_CTL, &secCtl);
+    secCtl |= SECONDARY_EXEC_ENABLE_EPT;
+    __vmx_vmwrite(VMCS_SECONDARY_EXEC_CTL, secCtl);
+    __vmx_vmwrite(VMCS_EPT_POINTER, Ept->Eptp);
 
-
-
-ULONG32 secCtl = 0;
-__vmx_vmread(VMCS_SECONDARY_EXEC_CTL, &secCtl);
-secCtl |= SECONDARY_EXEC_ENABLE_EPT;
-__vmx_vmwrite(VMCS_SECONDARY_EXEC_CTL, secCtl);
-
-__vmx_vmwrite(VMCS_EPT_POINTER, Ept->Eptp);
+    return STATUS_SUCCESS;
+}

@@ -1,4 +1,3 @@
-#pragma once
 #include <ntddk.h>
 #include <intrin.h>
 #include "vmcs.h"
@@ -7,28 +6,29 @@ static UINT64 EptBuildEntry(UINT64 PhysAddr, UINT64 FlagsAndMemType) {
     return (PhysAddr & EPT_PFN_MASK) | (FlagsAndMemType & ~EPT_PFN_MASK);
 }
 
-statis PEPT_HOOK_ENTRY findHook(PEPT_STATE ept, UINT64 PagePa){
+static PEPT_HOOK_ENTRY EptFindHookByPagePa(PEPT_STATE Ept, UINT64 PagePa) {
     UINT64 targetPa = PagePa & EPT_PFN_MASK;
-    for(PLIST_ENTRY entry = ept->Hooklist.Flink; 
-        entry != ept->HookList; 
+
+    for (PLIST_ENTRY entry = Ept->HookList.Flink;
+        entry != &Ept->HookList;
         entry = entry->Flink)
-        {
-            PEPT_HOOK_ENTRY hook = CONTAINING_RECORD(entry, PEPT_HOOK_ENTRY, ListEntry);
-            if((hook->TargetPhysicalAddress & EPT_PFN_MASK) == targetPa){
-                return hook;
-            }
+    {
+        PEPT_HOOK_ENTRY hook = CONTAINING_RECORD(entry, EPT_HOOK_ENTRY, ListEntry);
+        if ((hook->TargetPhysicalAddress & EPT_PFN_MASK) == targetPa) {
+            return hook;
         }
-        return NULL;
+    }
+    return NULL;
 }
 
-NTSTATUS eptSplitting(PEPT_STATE Ept, UINT64* PdeEntry, UINT64 Gpa, UINT64** OutPteEntry){
+static NTSTATUS EptSplit2MbTo4Kb(PEPT_STATE Ept, UINT64* PdeEntry, UINT64 Gpa, UINT64** OutPteEntry) {
     if (!Ept || !PdeEntry || !OutPteEntry) {
         return STATUS_INVALID_PARAMETER;
     }
 
     UINT64 oldPde = *PdeEntry;
-    if((oldPde & EPT_LARGE_PAGE_BIT) == 0){
-        UINT64* ptVa = (UINT64*)MmGetVirtualForPhysical((PHYSICAL_ADDRESS){ .QuadPart = (LONGLONG)(oldPde & EPT_PFN_MASK) });
+    if ((oldPde & EPT_LARGE_PAGE_BIT) == 0) {
+        UINT64* ptVa = (UINT64*)MmGetVirtualForPhysical((PHYSICAL_ADDRESS) { .QuadPart = (LONGLONG)(oldPde & EPT_PFN_MASK) });
         UINT64 ptIndex = (Gpa >> 12) & 0x1FFULL;
         *OutPteEntry = &ptVa[ptIndex];
         return STATUS_SUCCESS;
@@ -111,7 +111,7 @@ NTSTATUS EptInstallHook(
         return STATUS_BUFFER_TOO_SMALL;
     }
 
-    PVOID origVa = MmGetVirtualForPhysical((PHYSICAL_ADDRESS){ .QuadPart = (LONGLONG)pageGpa });
+    PVOID origVa = MmGetVirtualForPhysical((PHYSICAL_ADDRESS) { .QuadPart = (LONGLONG)pageGpa });
     if (!origVa) {
         ExFreePoolWithTag(hook, EPT_HOOK_TAG);
         return STATUS_UNSUCCESSFUL;
@@ -177,21 +177,22 @@ BOOLEAN EptHandleHookViolation(PEPT_STATE Ept, UINT64 Gpa, UINT64 ExitQual) {
 
     KeReleaseSpinLock(&Ept->EptLock, oldIrql);
     return FALSE;
-
 }
 
 VOID EptHandleMtf(PEPT_STATE Ept) {
     EptSetMtf(FALSE);
+
     KIRQL oldIrql;
     KeAcquireSpinLock(&Ept->EptLock, &oldIrql);
+
     for (PLIST_ENTRY entry = Ept->HookList.Flink; entry != &Ept->HookList; entry = entry->Flink) {
         PEPT_HOOK_ENTRY hook = CONTAINING_RECORD(entry, EPT_HOOK_ENTRY, ListEntry);
         if (hook->PteEntry && *hook->PteEntry == hook->OriginalPteValue) {
             *hook->PteEntry = hook->FakePteValue;
         }
     }
-    KeReleaseSpinLock(&Ept->EptLock, oldIrql);
 
+    KeReleaseSpinLock(&Ept->EptLock, oldIrql);
     EptInvalidateAllCores(Ept->Eptp);
 }
 
@@ -206,21 +207,26 @@ VOID EptCleanupHooksAndSplits(PEPT_STATE Ept) {
     while (!IsListEmpty(&Ept->HookList)) {
         PLIST_ENTRY entry = RemoveHeadList(&Ept->HookList);
         PEPT_HOOK_ENTRY hook = CONTAINING_RECORD(entry, EPT_HOOK_ENTRY, ListEntry);
+
         if (hook->PteEntry && hook->OriginalPteValue) {
             *hook->PteEntry = EptBuildEntry(hook->OriginalPagePa, EPT_READ_BIT | EPT_WRITE_BIT | EPT_EXEC_BIT);
         }
+
         if (hook->TrampolineVa) {
             ExFreePoolWithTag(hook->TrampolineVa, EPT_HOOK_TAG);
         }
+
         ExFreePoolWithTag(hook, EPT_HOOK_TAG);
     }
 
     while (!IsListEmpty(&Ept->SplitList)) {
         PLIST_ENTRY entry = RemoveHeadList(&Ept->SplitList);
         PEPT_SPLIT_ENTRY split = CONTAINING_RECORD(entry, EPT_SPLIT_ENTRY, ListEntry);
+
         if (split->PdeEntry && split->OriginalPdeValue) {
             *split->PdeEntry = split->OriginalPdeValue;
         }
+
         ExFreePoolWithTag(split, EPT_SPLIT_TAG);
     }
 
@@ -234,10 +240,10 @@ VOID EptSetMtf(BOOLEAN Enable) {
 
     if (Enable) {
         procCtl |= PRIMARY_EXEC_MONITOR_TRAP_FLAG;
-    } else {
+    }
+    else {
         procCtl &= ~PRIMARY_EXEC_MONITOR_TRAP_FLAG;
     }
 
     __vmx_vmwrite(VMCS_PRIMARY_PROC_EXEC_CTL, procCtl);
 }
-

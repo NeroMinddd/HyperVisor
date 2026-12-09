@@ -52,36 +52,29 @@ BOOLEAN VmExitHandler(PCPU_CONTEXT Regs) {
         break;
 
     case EXIT_REASON_VMCALL:
-=        if (Regs->Rax == VMCALL_INVEPT_CURRENT_CORE) {
+        if (Regs->Rax == VMCALL_INVEPT_CURRENT_CORE) {
             EptInvalidateCurrentCore(Regs->Rcx);
         }
         AdvanceGuestRip(instLen);
         break;
 
-    case EXIT_REASON_EPT_VIOLATION:
-        HandleEptViolation(&g_EptState);
-        break;
-
     case EXIT_REASON_EPT_VIOLATION: {
-    UINT64 gpa = 0;
-    UINT64 exitQual = 0;
-    __vmx_vmread(VMCS_GUEST_PHYSICAL_ADDRESS, &gpa);
-    __vmx_vmread(VMCS_EXIT_QUALIFICATION, &exitQual);
+        UINT64 gpa = 0;
+        __vmx_vmread(VMCS_GUEST_PHYSICAL_ADDRESS, &gpa);
 
-    if (EptHandleHookViolation(&g_EptState, gpa, exitQual)) {
+        if (!EptHandleHookViolation(&g_EptState, gpa, exitQual)) {
+            HandleEptViolation(&g_EptState);
+        }
         break;
     }
-    break;
-    }
 
-    case EXIT_REASON_MONITOR_TRAP_FLAG: {
+    case EXIT_REASON_MONITOR_TRAP_FLAG:
         EptHandleMtf(&g_EptState);
         break;
-    }
 
     default:
         KdPrint(("VmExitHandler: unhandled exit reason %u, qual 0x%llx\n",
-                 basicExitReason, exitQual));
+            basicExitReason, exitQual));
         return FALSE;
     }
 
