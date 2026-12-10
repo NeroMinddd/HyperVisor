@@ -91,6 +91,7 @@
 #define VMCS_HOST_RSP                    0x00006C14ULL
 #define VMCS_HOST_RIP                    0x00006C16ULL
 
+
 #define VMCS_EXIT_REASON                 0x00004402ULL
 #define VMCS_EXIT_QUALIFICATION          0x00006400ULL
 #define VMCS_VM_EXIT_INSTRUCTION_LEN     0x0000440CULL
@@ -135,9 +136,6 @@
 #define EPT_VIOL_READ                    (1ULL << 0)
 #define EPT_VIOL_WRITE                   (1ULL << 1)
 #define EPT_VIOL_EXEC                    (1ULL << 2)
-#define EPT_VIOLATION_READ               EPT_VIOL_READ
-#define EPT_VIOLATION_WRITE              EPT_VIOL_WRITE
-#define EPT_VIOLATION_EXEC               EPT_VIOL_EXEC
 #define EPT_VIOLATION_READABLE           (1ULL << 3)
 #define EPT_VIOLATION_WRITABLE           (1ULL << 4)
 #define EPT_VIOLATION_EXECUTABLE         (1ULL << 5)
@@ -145,9 +143,9 @@
 #define PAGE_OFFSET_MASK                 0x0000000000000FFFULL
 #define VMCALL_INVEPT_CURRENT_CORE       0x1ULL
 
-#define EPT_HOOK_TAG                     'HkEP'
-#define EPT_SPLIT_TAG                    'SpEP'
-#define MY_POOL_TAG                      'pmyH'
+#define MY_POOL_TAG                     'vHyp'
+#define EPT_HOOK_TAG                    'kooH'
+#define EPT_SPLIT_TAG                   'tilS'
 #define HOST_STACK_SIZE                  (PAGE_SIZE * 16)
 
 typedef struct _EPT_HOOK_ENTRY {

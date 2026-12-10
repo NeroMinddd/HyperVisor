@@ -197,7 +197,7 @@ NTSTATUS InitForEveryCore(VOID)
         ExFreePoolWithTag(VcpuDataArray, 'VCPU');
         VcpuDataArray = NULL;
         ProcessorCount = 0;
-        KeRevertToUserAffinityThreadEx(1ULL << i);
+        KeRevertToUserAffinityThreadEx(oldAffinity);
         return status;
     }
 
@@ -223,6 +223,14 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     UNREFERENCED_PARAMETER(RegistryPath);
 
     DriverObject->DriverUnload = DriverUnload;
+
+    EPT_STATE g_EptState;
+
+
+    EptInitializeIdentity(&g_EptState, 512); 
+    InitializeListHead(&g_EptState.HookList);
+    InitializeListHead(&g_EptState.SplitList);
+    KeInitializeSpinLock(&g_EptState.EptLock);
 
     if (!CpuidCheck() || !CheckFeatureControl()) {
         DbgPrint("VMX is not supported or disabled in BIOS.\n");
