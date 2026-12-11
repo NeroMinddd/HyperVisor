@@ -23,6 +23,10 @@ CaptureContext PROC
     mov [rcx + 08h], rcx
     mov [rcx + 10h], rdx
     mov [rcx + 18h], rbx
+
+    lea rax, [rsp + 8]
+    mov [rcx + 20h], rax
+
     mov [rcx + 28h], rbp
     mov [rcx + 30h], rsi
     mov [rcx + 38h], rdi
@@ -37,9 +41,6 @@ CaptureContext PROC
 
     mov rax, [rsp]
     mov [rcx + 80h], rax
-
-    lea rax, [rsp + 8]
-    mov [rcx + 20h], rax
 
     xor rax, rax
     ret
@@ -61,13 +62,12 @@ RestoreContext PROC
     mov r15, [rcx + 78h]
 
     mov rsp, [rcx + 20h]
-
-    mov rax, [rsp + 80h]
-    push rax
+    sub rsp, 8
+    mov rax, [rcx + 80h]
+    mov [rsp], rax
 
     mov rax, [rcx + 00h]
     mov rcx, [rcx + 08h]
-
     ret
 RestoreContext ENDP
 
@@ -117,9 +117,10 @@ VmExitHandlerAsm PROC
     sub rsp, 28h
     call VmExitHandler
     add rsp, 28h
-    cmp al, 1
+
+    cmp eax, 1
     je VmExitResume
-    cmp al, 2
+    cmp eax, 2
     je VmEntryFailureRecover
     jmp VmExitHandlerFailed
 
@@ -162,7 +163,7 @@ VmEntryFailureRecover:
     pop rbp
     pop r8
     pop r9
-    add rsp, 8
+    pop r11
     pop r11
     pop r12
     pop r13
@@ -181,13 +182,13 @@ VmExitHandlerFailed:
 
 VmResumeFailedCf:
     mov ecx, VMEXIT_FAILURE_VMRESUME_CF
-    sub rsp, 20h
+    sub rsp, 28h
     call VmExitFatalFailure
     int 3
 
 VmResumeFailedZf:
     mov ecx, VMEXIT_FAILURE_VMRESUME_ZF
-    sub rsp, 20h
+    sub rsp, 28h
     call VmExitFatalFailure
     int 3
 VmExitHandlerAsm ENDP

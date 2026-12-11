@@ -192,14 +192,14 @@ BOOLEAN EptHandleHookViolation(PEPT_STATE Ept, UINT64 Gpa, UINT64 ExitQual) {
     if (ExitQual & EPT_VIOL_EXEC) {
         *hook->PteEntry = hook->FakePteValue;
         KeReleaseSpinLock(&Ept->EptLock, oldIrql);
-        EptInvalidateAllCores(Ept->Eptp);
+        EptInvalidateSingleContextLocal(Ept->Eptp);
         return TRUE;
     }
 
     if (ExitQual & (EPT_VIOL_READ | EPT_VIOL_WRITE)) {
         *hook->PteEntry = hook->OriginalPteValue;
         KeReleaseSpinLock(&Ept->EptLock, oldIrql);
-        EptInvalidateAllCores(Ept->Eptp);
+        EptInvalidateSingleContextLocal(Ept->Eptp);
         EptSetMtf(TRUE);
         return TRUE;
     }
@@ -222,7 +222,7 @@ VOID EptHandleMtf(PEPT_STATE Ept) {
     }
 
     KeReleaseSpinLock(&Ept->EptLock, oldIrql);
-    EptInvalidateAllCores(Ept->Eptp);
+    EptInvalidateSingleContextLocal(Ept->Eptp);
 }
 
 VOID EptCleanupHooksAndSplits(PEPT_STATE Ept) {
@@ -260,7 +260,7 @@ VOID EptCleanupHooksAndSplits(PEPT_STATE Ept) {
     }
 
     KeReleaseSpinLock(&Ept->EptLock, oldIrql);
-    EptInvalidateAllCores(Ept->Eptp);
+    EptInvalidateSingleContextLocal(Ept->Eptp);
 }
 
 EPT_STATE g_EptState = { 0 };
