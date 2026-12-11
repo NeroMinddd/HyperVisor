@@ -67,6 +67,35 @@ static NTSTATUS EptSplit2MbTo4Kb(PEPT_STATE Ept, UINT64* PdeEntry, UINT64 Gpa, U
     return STATUS_SUCCESS;
 }
 
+NTSTATUS EptSetGpaMemoryType(PEPT_STATE Ept, UINT64 Gpa, UINT64 MemoryType) {
+    if (!Ept || !Ept->Eptp || (MemoryType & ~EPT_MEMTYPE_MASK) != 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    EPT_WALK_RESULT walk = { 0 };
+    NTSTATUS status = EptWalkGpa(Ept->Pml4Pa, Gpa, &walk);
+    if (!NT_SUCCESS(status) || !walk.Pde) {
+        return STATUS_NOT_FOUND;
+    }
+
+    UINT64* pte = walk.Pte;
+    if (walk.IsLargePage) {
+        status = EptSplit2MbTo4Kb(Ept, walk.Pde, Gpa, &pte);
+        if (!NT_SUCCESS(status)) {
+            return status;
+        }
+    }
+    if (!pte) {
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    *pte = (*pte & ~EPT_MEMTYPE_MASK) | MemoryType;
+    EptInvalidateAllCores(Ept->Eptp);
+    return ((*pte & EPT_MEMTYPE_MASK) == MemoryType)
+        ? STATUS_SUCCESS
+        : STATUS_UNSUCCESSFUL;
+}
+
 NTSTATUS EptInstallHook(
     PEPT_STATE Ept,
     PVOID TargetVa,
@@ -232,6 +261,13 @@ VOID EptCleanupHooksAndSplits(PEPT_STATE Ept) {
 
     KeReleaseSpinLock(&Ept->EptLock, oldIrql);
     EptInvalidateAllCores(Ept->Eptp);
+}
+
+EPT_STATE g_EptState = { 0 };
+
+VOID HandleEptViolation(PEPT_STATE Ept)
+{
+    UNREFERENCED_PARAMETER(Ept);
 }
 
 VOID EptSetMtf(BOOLEAN Enable) {

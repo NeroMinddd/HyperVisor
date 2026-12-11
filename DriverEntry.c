@@ -2,6 +2,8 @@
 #include <intrin.h>
 #include "vmcs.h"
 
+#define ENABLE_AUTOMATIC_VMLAUNCH 1
+
 PVCPU_DATA VcpuDataArray = NULL;
 ULONG ProcessorCount = 0;
 
@@ -59,10 +61,12 @@ NTSTATUS AllocateMemory(PVCPU_DATA Vcpu)
 
     PVOID vmxonVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, low, high, boundary, MmCached);
     PVOID vmcsVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, low, high, boundary, MmCached);
+    PVOID msrBitmapVa = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, low, high, boundary, MmCached);
 
-    if (!vmxonVa || !vmcsVa) {
+    if (!vmxonVa || !vmcsVa || !msrBitmapVa) {
         if (vmxonVa) MmFreeContiguousMemorySpecifyCache(vmxonVa, PAGE_SIZE, MmCached);
         if (vmcsVa) MmFreeContiguousMemorySpecifyCache(vmcsVa, PAGE_SIZE, MmCached);
+        if (msrBitmapVa) MmFreeContiguousMemorySpecifyCache(msrBitmapVa, PAGE_SIZE, MmCached);
         ExFreePoolWithTag(Vcpu->HostStackBase, MY_POOL_TAG);
         Vcpu->HostStackBase = NULL;
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -70,6 +74,7 @@ NTSTATUS AllocateMemory(PVCPU_DATA Vcpu)
 
     RtlZeroMemory(vmxonVa, PAGE_SIZE);
     RtlZeroMemory(vmcsVa, PAGE_SIZE);
+    RtlZeroMemory(msrBitmapVa, PAGE_SIZE);
 
     UINT32 revId = (UINT32)(__readmsr(IA32_VMX_BASIC) & 0x7FFFFFFFULL);
     *(UINT32*)vmxonVa = revId;
@@ -80,6 +85,8 @@ NTSTATUS AllocateMemory(PVCPU_DATA Vcpu)
 
     Vcpu->VmcsVa = vmcsVa;
     Vcpu->VmcsPa = MmGetPhysicalAddress(vmcsVa);
+    Vcpu->MsrBitmapVa = msrBitmapVa;
+    Vcpu->MsrBitmapPa = MmGetPhysicalAddress(msrBitmapVa);
 
     return STATUS_SUCCESS;
 }
@@ -100,6 +107,12 @@ NTSTATUS FreeMemory(PVCPU_DATA Vcpu)
         MmFreeContiguousMemorySpecifyCache(Vcpu->VmcsVa, PAGE_SIZE, MmCached);
         Vcpu->VmcsVa = NULL;
         Vcpu->VmcsPa.QuadPart = 0;
+    }
+
+    if (Vcpu->MsrBitmapVa) {
+        MmFreeContiguousMemorySpecifyCache(Vcpu->MsrBitmapVa, PAGE_SIZE, MmCached);
+        Vcpu->MsrBitmapVa = NULL;
+        Vcpu->MsrBitmapPa.QuadPart = 0;
     }
 
     if (Vcpu->HostStackBase) {
@@ -154,6 +167,7 @@ NTSTATUS InitForEveryCore(VOID)
     );
 
     if (!VcpuDataArray) {
+        DbgPrint(" Core init failed: VcpuDataArray allocation failed\n");
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -169,21 +183,27 @@ NTSTATUS InitForEveryCore(VOID)
 
         status = CheckControlRegisters();
         if (!NT_SUCCESS(status)) {
+            DbgPrint(" Core %u failed at CheckControlRegisters: 0x%08X\n", i, status);
             goto Cleanup;
         }
 
         if (!CpuidCheck() || !CheckFeatureControl()) {
             status = STATUS_NOT_SUPPORTED;
+            DbgPrint("Core % u failed at CpuidCheck / CheckFeatureControl: 0x % 08X\n", i, status);
             goto Cleanup;
         }
 
-        if (__vmx_on(&VcpuDataArray[i].VmxonPa.QuadPart) != 0) {
+        unsigned char vmxOnStatus = __vmx_on(&VcpuDataArray[i].VmxonPa.QuadPart);
+        if (vmxOnStatus != 0) {
             status = STATUS_UNSUCCESSFUL;
+            DbgPrint(" Core %u failed at __vmx_on (ret=%u), status=0x%08X\n", i, vmxOnStatus, status);
             goto Cleanup;
         }
+        VcpuDataArray[i].VmxOperationActive = TRUE;
 
-        status = InitVmcs(&VcpuDataArray[i]);
+        status = InitVmcs(&VcpuDataArray[i], &g_EptState);
         if (!NT_SUCCESS(status)) {
+            DbgPrint(" Core %u failed at InitVmcs: 0x%08X\n", i, status);
             goto Cleanup;
         }
 
@@ -192,7 +212,14 @@ NTSTATUS InitForEveryCore(VOID)
 
     Cleanup:
         for (ULONG k = 0; k <= i; k++) {
+            KAFFINITY cleanupAffinity = KeSetSystemAffinityThreadEx((KAFFINITY)(1ULL << k));
+            if (VcpuDataArray[k].VmxOperationActive) {
+                __vmx_off();
+                VcpuDataArray[k].VmxOperationActive = FALSE;
+            }
+
             FreeMemory(&VcpuDataArray[k]);
+            KeRevertToUserAffinityThreadEx(cleanupAffinity);
         }
         ExFreePoolWithTag(VcpuDataArray, 'VCPU');
         VcpuDataArray = NULL;
@@ -210,7 +237,15 @@ VOID DriverUnload(PDRIVER_OBJECT DriverObject)
 
     if (ProcessorCount && VcpuDataArray) {
         for (ULONG i = 0; i < ProcessorCount; i++) {
+            KAFFINITY oldAffinity = KeSetSystemAffinityThreadEx((KAFFINITY)(1ULL << i));
+
+            if (VcpuDataArray[i].VmxOperationActive) {
+                __vmx_off();
+                VcpuDataArray[i].VmxOperationActive = FALSE;
+            }
+
             FreeMemory(&VcpuDataArray[i]);
+            KeRevertToUserAffinityThreadEx(oldAffinity);
         }
         ExFreePoolWithTag(VcpuDataArray, 'VCPU');
         VcpuDataArray = NULL;
@@ -222,27 +257,70 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     UNREFERENCED_PARAMETER(RegistryPath);
 
+    DbgPrint("Hypervisor2 build: VMLAUNCH enabled; successful MSR exits are not logged in the hot path.\n");
     DriverObject->DriverUnload = DriverUnload;
 
-    EPT_STATE g_EptState;
-
-
-    EptInitializeIdentity(&g_EptState, 512); 
-    InitializeListHead(&g_EptState.HookList);
-    InitializeListHead(&g_EptState.SplitList);
-    KeInitializeSpinLock(&g_EptState.EptLock);
+    VmxSerialInit();
 
     if (!CpuidCheck() || !CheckFeatureControl()) {
         DbgPrint("VMX is not supported or disabled in BIOS.\n");
         return STATUS_NOT_SUPPORTED;
     }
 
-    NTSTATUS status = InitForEveryCore();
+    NTSTATUS status = EptInitializeIdentity(&g_EptState, 512);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("EPT self-test initialization failed: 0x%08X\n", status);
+        return status;
+    }
+
+    status = InitForEveryCore();
     if (!NT_SUCCESS(status)) {
         DbgPrint("Failed to initialize VMX on cores.\n");
         return status;
     }
 
     DbgPrint("VMX initialized successfully on %u cores.\n", ProcessorCount);
+
+    BOOLEAN selfTestsPassed = RunEptSelfTests(&g_EptState);
+    DbgPrint("EPT self-tests %s during DriverEntry.\n",
+        selfTestsPassed ? "passed" : "failed; guest launch skipped");
+    if (!selfTestsPassed) {
+        return STATUS_SUCCESS;
+    }
+
+    UINT64 apicBaseMsr = __readmsr(IA32_APIC_BASE_MSR);
+    status = EptSetGpaMemoryType(&g_EptState, IOAPIC_GPA, EPT_MEMTYPE_UC);
+    if (NT_SUCCESS(status) && (apicBaseMsr & IA32_APIC_BASE_GLOBAL_ENABLE) != 0) {
+        UINT64 localApicGpa = apicBaseMsr & IA32_APIC_BASE_ADDRESS_MASK;
+        if (localApicGpa != IOAPIC_GPA) {
+            status = EptSetGpaMemoryType(&g_EptState, localApicGpa, EPT_MEMTYPE_UC);
+        }
+    }
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("APIC MMIO EPT setup failed: 0x%08X; guest launch skipped.\n", status);
+        return STATUS_SUCCESS;
+    }
+    DbgPrint("EPT maps IOAPIC and enabled local APIC pages as UC.\n");
+
+    #if ENABLE_AUTOMATIC_VMLAUNCH
+    DbgPrint("Starting VMLAUNCH on %u cores after successful EPT self-tests.\n", ProcessorCount);
+    status = LaunchGuestOnAllCores();
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("VMLAUNCH on all cores failed: 0x%08X; driver remains loaded for safe VMX cleanup.\n",
+            status);
+        return STATUS_SUCCESS;
+    }
+
+    int cpuidInfo[4] = { 0 };
+    __cpuidex(cpuidInfo, 1, 0);
+    if (!HasHandledCpuidExit()) {
+        DbgPrint("VMLAUNCH returned, but CPUID VM-exit was not observed; driver remains loaded for diagnostics.\n");
+        return STATUS_SUCCESS;
+    }
+
+    DbgPrint("VMLAUNCH and CPUID VM-exit confirmed on %u cores.\n", ProcessorCount);
+#else
+    DbgPrint("VMLAUNCH skipped after EPT self-tests; VM-exit path remains disabled pending diagnosis.\n");
+#endif
     return STATUS_SUCCESS;
 }

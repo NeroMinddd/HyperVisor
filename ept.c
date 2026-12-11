@@ -91,7 +91,7 @@ NTSTATUS EptWalkGpa(
 static UINT64 BuildEptPointer(UINT64 Pml4PhysAddr) {
     UINT64 walkLenMinusOne = 3ULL;
     return (Pml4PhysAddr & EPT_PFN_MASK) |
-        EPT_MEMTYPE_WB |
+        EPTP_MEMTYPE_WB |
         (walkLenMinusOne << 3);
 }
 
@@ -174,7 +174,11 @@ static BOOLEAN IsEptSupportedByCpu(VOID) {
     }
 
     UINT64 eptCap = __readmsr(IA32_VMX_EPT_VPID_CAP_MSR);
-    if ((eptCap & VMX_EPT_VPID_CAP_2MB_PAGE) == 0) {
+    UINT64 requiredCapabilities =
+        VMX_EPT_VPID_CAP_WALK_LENGTH_4 |
+        VMX_EPT_VPID_CAP_WB |
+        VMX_EPT_VPID_CAP_2MB_PAGE;
+    if ((eptCap & requiredCapabilities) != requiredCapabilities) {
         return FALSE;
     }
 
@@ -211,15 +215,30 @@ VOID EptInvalidateAllCores(UINT64 Eptp) {
 }
 
 NTSTATUS EptEnable(PEPT_STATE Ept) {
-    if (!Ept) {
+    if (!Ept || !Ept->Eptp) {
         return STATUS_INVALID_PARAMETER;
     }
+    if (!IsEptSupportedByCpu()) {
+        return STATUS_NOT_SUPPORTED;
+    }
 
-    ULONG32 secCtl = 0;
-    __vmx_vmread(VMCS_SECONDARY_EXEC_CTL, &secCtl);
-    secCtl |= SECONDARY_EXEC_ENABLE_EPT;
-    __vmx_vmwrite(VMCS_SECONDARY_EXEC_CTL, secCtl);
-    __vmx_vmwrite(VMCS_EPT_POINTER, Ept->Eptp);
+    ULONG32 primaryControls = 0;
+    ULONG32 secondaryControls = 0;
+    if (__vmx_vmread(VMCS_PRIMARY_PROC_EXEC_CTL, &primaryControls) != 0 ||
+        (primaryControls & PRIMARY_EXEC_ACTIVATE_SECONDARY_CONTROLS) == 0) {
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+    if (__vmx_vmread(VMCS_SECONDARY_EXEC_CTL, &secondaryControls) != 0) {
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    secondaryControls |= SECONDARY_EXEC_ENABLE_EPT;
+    if (__vmx_vmwrite(VMCS_SECONDARY_EXEC_CTL, secondaryControls) != 0) {
+        return STATUS_UNSUCCESSFUL;
+    }
+    if (__vmx_vmwrite(VMCS_EPT_POINTER, Ept->Eptp) != 0) {
+        return STATUS_UNSUCCESSFUL;
+    }
 
     return STATUS_SUCCESS;
 }

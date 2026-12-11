@@ -5,8 +5,16 @@ PUBLIC GetGdtr
 PUBLIC GetIdtr
 PUBLIC VmExitHandlerAsm
 PUBLIC AsmInvept
+PUBLIC AsmVmlaunch
 
 EXTERN VmExitHandler : PROC
+EXTERN VmExitFatalFailure : PROC
+EXTERN VmExitRecoverLaunchFailure : PROC
+EXTERN PrepareGuestLaunch : PROC
+
+VMEXIT_FAILURE_UNHANDLED   EQU 1
+VMEXIT_FAILURE_VMRESUME_CF EQU 2
+VMEXIT_FAILURE_VMRESUME_ZF EQU 3
 
 .code
 
@@ -109,7 +117,13 @@ VmExitHandlerAsm PROC
     sub rsp, 28h
     call VmExitHandler
     add rsp, 28h
+    cmp al, 1
+    je VmExitResume
+    cmp al, 2
+    je VmEntryFailureRecover
+    jmp VmExitHandlerFailed
 
+VmExitResume:
     pop rax
     pop rbx
     pop rcx
@@ -127,7 +141,55 @@ VmExitHandlerAsm PROC
     pop r15
 
     vmresume
+    jc VmResumeFailedCf
+    jz VmResumeFailedZf
+    int 3
+
+VmEntryFailureRecover:
+    sub rsp, 28h
+    call VmExitRecoverLaunchFailure
+    add rsp, 28h
+    test rax, rax
+    jz VmExitHandlerFailed
+    mov r10, rax
+
+    pop rax
+    pop rbx
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    pop rbp
+    pop r8
+    pop r9
+    add rsp, 8
+    pop r11
+    pop r12
+    pop r13
+    pop r14
+    pop r15
+
+    mov rsp, r10
+    mov eax, 1
     ret
+
+VmExitHandlerFailed:
+    mov ecx, VMEXIT_FAILURE_UNHANDLED
+    sub rsp, 28h
+    call VmExitFatalFailure
+    int 3
+
+VmResumeFailedCf:
+    mov ecx, VMEXIT_FAILURE_VMRESUME_CF
+    sub rsp, 20h
+    call VmExitFatalFailure
+    int 3
+
+VmResumeFailedZf:
+    mov ecx, VMEXIT_FAILURE_VMRESUME_ZF
+    sub rsp, 20h
+    call VmExitFatalFailure
+    int 3
 VmExitHandlerAsm ENDP
 
 AsmInvept PROC
@@ -136,5 +198,28 @@ AsmInvept PROC
     movzx eax, al
     ret
 AsmInvept ENDP
+
+AsmVmlaunch PROC
+    mov rcx, rsp
+    lea rdx, VmlaunchGuestResume
+    sub rsp, 28h
+    call PrepareGuestLaunch
+    add rsp, 28h
+    test al, al
+    jz VmlaunchSetupFailed
+
+    vmlaunch
+    setbe al
+    movzx eax, al
+    ret
+
+VmlaunchSetupFailed:
+    mov eax, 1
+    ret
+
+VmlaunchGuestResume:
+    xor eax, eax
+    ret
+AsmVmlaunch ENDP
 
 END
