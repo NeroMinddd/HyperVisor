@@ -11,7 +11,7 @@ Build & Test Setup
 
 Note
 
-Later, I’ll add nested virtualization and 20-level memory translation.
+Basic EPT hooking draft. Currently on hold while I'm focused on another project. Planning to come back later to fix the underlying issues and implement nested virtualization.
 
 Purely a personal research project to dig deeper into Intel CPU internals and Windows kernel architecture.
 
@@ -28,6 +28,6 @@ Purely a personal research project to dig deeper into Intel CPU internals and Wi
 
 Примечание
 
-Потом добавлю вложенную виртуализацию и 20 уровневую трансляцию памяти.
+Базовая реализация EPT-хуков. Сейчас проект на паузе — переключился на другую задачу. Позже вернусь, чтобы довести код до рабочего состояния и дописать вложенную виртуализацию (Nested Virtualization)
 
 Чисто личный исследовательский проект для глубокого изучения архитектуры процессоров Intel и внутреннего устройства ядра Windows.
