@@ -11,6 +11,8 @@ Build & Test Setup
 
 Note
 
+**AI was used to speed up syntax/boilerplate only. All architecture design, debugging, and code rewrites were done manually.**
+
 Basic EPT hooking draft. Currently on hold while I'm focused on another project. Planning to come back later to fix the underlying issues and implement nested virtualization.
 
 Purely a personal research project to dig deeper into Intel CPU internals and Windows kernel architecture.
@@ -27,6 +29,8 @@ Purely a personal research project to dig deeper into Intel CPU internals and Wi
 • Тестирование: VMware Workstation (с вложенной виртуализацией) + WinDbg по KDNET
 
 Примечание
+
+**ИИ использовался только для ускорения написания синтаксиса/шаблонного кода. Вся архитектура, отладка и переписывание кода выполнены вручную.**
 
 Базовая реализация EPT-хуков. Сейчас проект на паузе — переключился на другую задачу. Позже вернусь, чтобы довести код до рабочего состояния и дописать вложенную виртуализацию (Nested Virtualization)
 
